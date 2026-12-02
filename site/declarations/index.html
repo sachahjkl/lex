@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Declarations &amp; Metadata · Lex</title>
+<meta name="description" content="Pure declarative lexicons, plans, recipes, described metadata, SPDX validation, and canonical pins.lex.">
+</head>
+<body>
+<main>
+<h1>Declarations &amp; Metadata</h1>
+
+<p>In declaration mode, a <code>.lex</code> file evaluates to one deterministic canonical value without performing I/O, touching the network, or running effects.</p>
+
+<h2>Declaration primitives</h2>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Primitive</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>lexicon { ... }</code></td><td>Tagged lexicon record holding metadata, <code>source</code>, <code>inputs</code>, <code>outputs</code>, and optional <code>development</code>.</td></tr>
+<tr><td><code>plan { ... }</code></td><td>Tagged system or session plan record.</td></tr>
+<tr><td><code>described(value, meta)</code></td><td>Attaches metadata to <code>value</code> transparently without changing recipe or tree hashes.</td></tr>
+<tr><td><code>module(blake3:...)</code></td><td>Typed content-addressed module object reference (<code>Module_Ref</code>).</td></tr>
+<tr><td><code>here()</code></td><td>Typed <code>Tree_Ref</code> of the source tree that holds the current declaration file.</td></tr>
+<tr><td><code>import("path.lex")</code></td><td>Evaluates a relative <code>.lex</code> file inside the same tree; refuses <code>..</code>, leading <code>/</code>, and non-<code>.lex</code> paths.</td></tr>
+<tr><td><code>declaration(blake3:...)</code></td><td>Lazy reference to the lexicon of a content-addressed tree; its value is its <code>outputs</code>.</td></tr>
+<tr><td><code>recipe(builder, args)</code></td><td>Lazy build specification identified by its domain-separated BLAKE3 <code>recipe_hash</code>.</td></tr>
+<tr><td><code>store(name, rights)</code></td><td>Store access grant using a flag set such as <code>.Read | .Write</code>.</td></tr>
+<tr><td><code>github(...)</code>, <code>git(...)</code>, <code>archive(...)</code>, <code>github_release(...)</code></td><td>Typed input source records resolved through <code>pins.lex</code>; never touch the network during evaluation.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>Attaching metadata with <code>described</code></h2>
+
+<p><code>described(value, description)</code> is transparent to every consumer of <code>value</code>: field access, calls, and recipe inputs see the inner value directly. Canonical recipe hashing strips descriptions so fixing a sentence triggers zero rebuilds.</p>
+
+<pre class="lex" data-expect="42"><code>let
+  item = described({ value = described(40, { about = "Base value." }) }, { about = "Container." }),
+  add  = described((x) =&gt; x + 2, { about = "Adds two." })
+in
+  add(item.value)</code></pre>
+
+<ul>
+<li><strong>Replacement:</strong> nesting <code>described(described(v, a), b)</code> replaces the whole description with <code>b</code> without merging fields.</li>
+<li><strong>Cleared on mutation:</strong> <code>described(r, d) with { x = 1 }</code> drops the description because the value changed.</li>
+</ul>
+
+<h2>Lexicon metadata and SPDX validation</h2>
+
+<p>The freestanding <code>lex:metadata</code> package validates lexicon and output metadata against strict offline rules:</p>
+
+<ul>
+<li><strong><code>about</code>:</strong> one sentence ending in a full stop, no line breaks, no second sentence, at most 160 bytes.</li>
+<li><strong><code>license</code>:</strong> recursive-descent SPDX license expression validated against the pinned SPDX License List and Exceptions in <code>src/metadata/spdx_list.odin</code>. Supports <code>AND</code>, <code>OR</code>, <code>WITH</code>, parentheses, and <code>LicenseRef-&lt;name&gt;</code>; refuses <code>NOASSERTION</code> and <code>NONE</code>.</li>
+<li><strong><code>subjects</code>:</strong> closed flag set over <code>Subject</code> (<code>Graphics</code>, <code>Text</code>, <code>Network</code>, <code>Storage</code>, <code>Security</code>, <code>Processes</code>, <code>Memory</code>, <code>Time</code>, <code>Sound</code>, <code>Input</code>, <code>Faults</code>, <code>Kernel</code>).</li>
+<li><strong><code>keywords</code>:</strong> lowercase ASCII letters, digits, and underscores; refuses duplicates and words already in <code>Subject</code>.</li>
+<li><strong><code>provenance</code>:</strong> closed <code>Source_Provenance</code> (<code>.Source</code>, <code>.Native_Code</code>, <code>.Firmware</code>, <code>.Bytecode</code>); required on <code>archive</code> and <code>github_release</code>.</li>
+<li><strong><code>vulnerabilities</code>:</strong> OSV identifiers (<code>CVE-...</code>, <code>GHSA-...</code>) paired with <code>.Affected</code>, <code>.Not_Affected</code> (requires a <code>note</code>), or <code>.Fixed</code>.</li>
+</ul>
+
+<h2>Canonical pins (<code>pins.lex</code>)</h2>
+
+<p><code>pins.lex</code> lives beside <code>lexicon.lex</code> and records every pinned input in one canonical form: inputs sorted by UTF-8 byte order, one field per line in byte order. <code>lex:pins</code> reads only canonical evaluator output, never raw text.</p>
+
+<pre class="lex" data-expect="{ gt = { address = &quot;https://github.com/sachahjkl/gui_toolkit&quot;, commit = &quot;a2fced8cfaca4c44b980fabed8702575b2a9558e&quot;, tree = blake3:1111111111111111111111111111111111111111111111111111111111111111 } }"><code>{
+  gt = {
+    address = "https://github.com/sachahjkl/gui_toolkit",
+    commit = "a2fced8cfaca4c44b980fabed8702575b2a9558e",
+    tree = blake3:1111111111111111111111111111111111111111111111111111111111111111,
+  },
+}</code></pre>
+
+<p>A lexicon with no external inputs keeps an empty pin record <code>{}</code> so readers know nothing was omitted. Required pin fields are <code>address</code>, <code>commit</code>, and <code>tree</code>; optional fields are <code>branch</code>, <code>version</code>, <code>signature</code>, <code>nix_archive_hash</code>, and nested <code>inputs</code>.</p>
+</main>
+</body>
+</html>

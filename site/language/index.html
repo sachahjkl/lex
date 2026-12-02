@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Language Reference · Lex</title>
+<meta name="description" content="Complete grammar, evaluation modes, values, operators, bindings, pattern matching, pipelines, and refusals of Lex.">
+</head>
+<body>
+<main>
+<h1>Language Reference</h1>
+
+<p>Lex is one typed language served by one parser and one bytecode evaluator in two closed evaluation modes. Pure expressions produce the exact same value in both modes, and every refusal reports a line, column, and failure kind.</p>
+
+<h2>Evaluation modes</h2>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Property</th><th>Console mode</th><th>Declaration mode</th></tr>
+</thead>
+<tbody>
+<tr><td>Strategy</td><td>Forces each line whole, left to right, including every <code>let</code> binding</td><td>Lazy thunk graph; forces only the requested field path and its dependencies</td></tr>
+<tr><td>Effects</td><td>Permitted through host-provided commands</td><td>Refused at the border with <code>Effect_Refused</code> before arguments run</td></tr>
+<tr><td>Input form</td><td>Single line up to 4096 bytes; supports top-level <code>name = expr</code></td><td>Multi-line <code>.lex</code> file up to 16 MiB; supports trailing commas; refuses top-level assignment</td></tr>
+<tr><td>Cross-file loading</td><td>Host-defined</td><td><code>import("path.lex")</code> and <code>declaration(blake3:...)</code> read from the caller-supplied loader</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>Complete grammar</h2>
+
+<p>The parser reads <code>|&gt;</code> and <code>_</code> directly into compact 16-byte syntax nodes without text rewriting.</p>
+
+<pre><code>line          = name "=" pipeline | pipeline
+pipeline      = logical_or { "|&gt;" stage }
+stage         = name | name "(" [ arguments ] ")"
+logical_or    = logical_and { "||" logical_and }
+logical_and   = comparison { "&amp;&amp;" comparison }
+comparison    = coalesce [ ("=" | "!=" | "&lt;" | "&lt;=" | "&gt;" | "&gt;=") coalesce ]
+coalesce      = with_expr [ "??" coalesce ]
+with_expr     = sum { "with" sum }
+sum           = term { ("+" | "-" | "++") term }
+term          = set { ("*" | "/" | "%") set }
+set           = factor { "|" factor }
+factor        = ("-" | "!") factor
+              | "if" pipeline "then" pipeline "else" pipeline
+              | "let" binding { "," binding } "in" pipeline
+              | "match" pipeline "{" match_arm { "," match_arm } [ "," ] "}"
+              | postfix
+postfix       = primary { "." field_name }
+primary       = integer [ unit_name ]
+              | "true" | "false"
+              | text
+              | hash
+              | "." name
+              | name "(" [ arguments ] ")"
+              | name record_lit
+              | name
+              | "(" [ param { "," param } ] ")" "=&gt;" pipeline
+              | "(" pipeline ")"
+              | record_comp
+              | record_lit
+              | "[" [ pipeline { "," pipeline } [ "," ] ] "]"
+param         = name [ ":" kind_annot ] [ "=" pipeline ] | record_pat
+kind_annot    = kind_name | "Integer" "[" unit_name "]"
+binding       = (name | record_pat) "=" pipeline
+record_pat    = [ name "@" ] "{" [ pat_field { "," pat_field } [ "," ] ] [ "..." [ "," ] ] "}"
+pat_field     = name [ ":" kind_annot ] [ "=" pipeline ]
+record_lit    = "{" [ field_init { "," field_init } [ "," ] ] "}"
+field_init    = field_path "=" pipeline | name
+field_path    = name { "." name }
+record_comp   = "{" "for" (name | record_pat) "in" pipeline [ "if" pipeline ] ":" coalesce "=" pipeline "}"
+match_arm     = match_pat [ "if" pipeline ] "=&gt;" pipeline
+match_pat     = "_" | name | literal | "." name | match_rec_pat
+match_rec_pat = [ name "@" ] "{" [ name [ "=" match_pat ] { "," name [ "=" match_pat ] } [ "," ] ] [ "..." [ "," ] ] "}"
+arguments     = argument { "," argument }
+argument      = [ name "=" ] (pipeline | "_")
+hash          = "blake3:" 64 * lower_hex_digit
+comment       = "//" { byte except line end }</code></pre>
+
+<h2>Names, reserved words, and comments</h2>
+
+<ul>
+<li><strong>Names</strong> start with an ASCII letter or <code>_</code>, followed by ASCII letters, digits, or <code>_</code>.</li>
+<li><strong>Reserved words (10):</strong> <code>_</code>, <code>let</code>, <code>in</code>, <code>with</code>, <code>if</code>, <code>then</code>, <code>else</code>, <code>true</code>, <code>false</code>, and <code>match</code>. Longer identifiers containing <code>_</code> remain valid.</li>
+<li><strong>Comments:</strong> <code>//</code> starts a line comment extending to the end of the line. Lex has no block comment.</li>
+</ul>
+
+<h2>Values and kinds</h2>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Kind</th><th>Literal form</th><th>Rules and bounds</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Integer</code></td><td><code>0</code>, <code>42</code>, <code>-7</code>, <code>64 MiB</code></td><td>Signed 64-bit integer with overflow checks on <code>+</code>, <code>-</code>, <code>*</code>, and <code>/</code>. No operation wraps.</td></tr>
+<tr><td><code>Boolean</code></td><td><code>true</code>, <code>false</code></td><td>Required by <code>if</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>!</code>, and predicates. Integers never coerce to booleans.</td></tr>
+<tr><td><code>Text</code></td><td><code>"hello ${name}"</code></td><td>Valid UTF-8 with <code>\\</code>, <code>\"</code>, <code>\$</code>, <code>\u{XXXXXX}</code> escapes and <code>${expr}</code> interpolation.</td></tr>
+<tr><td><code>Hash</code></td><td><code>blake3:&lt;64 lower hex&gt;</code></td><td>Exact 32-byte BLAKE3 digest. Uppercase hex or wrong length refuses with <code>Hash_Not_Valid</code>.</td></tr>
+<tr><td><code>Member</code></td><td><code>.french</code>, <code>.Read</code></td><td>Closed enum member literal.</td></tr>
+<tr><td><code>Flag_Set</code></td><td><code>.Read | .Write</code></td><td>Unordered set of unique enum members. Duplicate members refuse with <code>Set_Member_Twice</code>.</td></tr>
+<tr><td><code>Record</code></td><td><code>{ x = 0, width = 10 }</code></td><td>Lazy key-value record with canonical sorted field shape.</td></tr>
+<tr><td><code>List</code></td><td><code>[1, 2, 3]</code>, <code>[]</code></td><td>Ordered sequence of values; concatenated with <code>++</code>.</td></tr>
+<tr><td><code>Function</code></td><td><code>(x, y = 1) =&gt; x + y</code></td><td>Up to 12 parameters; captures enclosing bindings by thunk reference; supports kind annotations and defaults.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>Bindings, destructuring, and lambdas</h2>
+
+<p>Bindings in one <code>let</code> block can reference earlier or later sibling bindings. Record destructuring is strict by default and refuses extra fields unless <code>...</code> is present.</p>
+
+<pre class="lex" data-expect="18"><code>let
+  width = 6,
+  cfg = { host = "local", scale = 3, extra = 99 },
+  area = ({ w: Integer, h: Integer = 1 }) =&gt; w * h
+in
+  let { scale, offset = 0, ... } = cfg in area({ w = width, h = scale }) + offset</code></pre>
+
+<h2>Strict overrides with <code>with</code></h2>
+
+<p><code>base with override</code> checks that every field path in <code>override</code> already exists in <code>base</code> before forcing field values. Nested dotted paths update deep fields lazily while preserving sibling thunks.</p>
+
+<pre class="lex" data-expect="{ net = { host = &quot;cache.modus.systems&quot;, port = 5010 }, retries = 3 }"><code>let
+  defaults = { net = { host = "localhost", port = 8080 }, retries = 3 }
+in
+  defaults with { net.host = "cache.modus.systems", net.port = 5010 }</code></pre>
+
+<p>To add new fields that do not exist in <code>base</code>, call <code>extend(base, extra)</code> or <code>merge_deep(base, extra)</code>.</p>
+
+<h2>Record comprehensions</h2>
+
+<p>Record comprehensions construct canonical sorted records in one pass with lazy values in declaration mode.</p>
+
+<pre class="lex" data-expect="{ a = 10, b = 20 }"><code>{ for item in [{ k = "b", v = 2 }, { k = "a", v = 1 }]: item.k = item.v * 10 }</code></pre>
+
+<h2>Pattern matching with <code>match</code></h2>
+
+<p><code>match</code> tests literals, enum members, nested record patterns with optional <code>name @</code> and <code>...</code>, variable bindings, wildcards <code>_</code>, and boolean <code>if</code> guards. Uninspected record fields stay lazy, and unmatched values refuse with <code>No_Matching_Arm</code>.</p>
+
+<pre class="lex" data-expect="5010"><code>let
+  cfg = { mode = .Verify, net = { port = 5010 }, unused = 1 / 0 }
+in
+  match cfg {
+    { mode = .Verify, net = { port = p }, ... } if p &gt; 1024 =&gt; p,
+    { mode = .Fast, ... } =&gt; 80,
+    _ =&gt; 8080,
+  }</code></pre>
+
+<h2>Safe field fallback with <code>??</code></h2>
+
+<p>Lex has no <code>null</code> value. Right-associative <code>??</code> evaluates its fallback lazily only when a field along the left selection chain is absent. Errors inside present fields propagate instead of being masked.</p>
+
+<pre class="lex" data-expect="8080"><code>let
+  cfg = { net = { host = "localhost" } }
+in
+  cfg.net.port ?? 8080</code></pre>
+
+<h2>Pipelines <code>|&gt;</code> and placeholder <code>_</code></h2>
+
+<p>The pipe operator <code>|&gt;</code> passes its left value as the first argument of the right call, or into the explicit <code>_</code> placeholder position.</p>
+
+<pre class="lex" data-expect="24"><code>[1, 2, 3, 4]
+  |&gt; filter((x) =&gt; x % 2 = 0)
+  |&gt; map((x) =&gt; x * 4)
+  |&gt; fold(0, (acc, x) =&gt; acc + x)</code></pre>
+
+<h2>Resource bounds and refusals</h2>
+
+<p>Every evaluation enforces bounded execution without ambient I/O:</p>
+
+<ul>
+<li><strong>Cycle detection:</strong> thunks transition through <code>Unforced -&gt; Computing -&gt; Forced</code>; re-entering a computing thunk stops with <code>Cycle_Detected</code>.</li>
+<li><strong>Step budget:</strong> VM instructions, thunk forces, equality, and serialization charge against <code>EVALUATION_BUDGET_STEPS</code> (33,554,432 steps).</li>
+<li><strong>Depth bound:</strong> non-tail frames stop at <code>EVALUATION_DEPTH_LIMIT</code> (4096) while tail calls run in O(1) stack space.</li>
+<li><strong>Checked arithmetic:</strong> division by zero stops with <code>Division_By_Zero</code>; signed 64-bit overflow stops with <code>Overflow</code>.</li>
+</ul>
+</main>
+</body>
+</html>

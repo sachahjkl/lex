@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standard Library &amp; Units · Lex</title>
+<meta name="description" content="Exact checked physical units and all 26 pure standard library functions in Lex.">
+</head>
+<body>
+<main>
+<h1>Standard Library &amp; Units</h1>
+
+<p>Lex provides checked physical units on integer literals and 26 pure built-in functions that work identically in console mode and declaration mode.</p>
+
+<h2>Physical units</h2>
+
+<p>An integer literal followed on the same line by one of nine unit names carries that unit inside the value. Arithmetic converts compatible units within one family to the finer unit with exact overflow-checked math and zero silent truncation.</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Family</th><th>Units</th><th>Exact conversions</th></tr>
+</thead>
+<tbody>
+<tr><td>Byte sizes</td><td><code>bytes</code>, <code>KiB</code>, <code>pages</code>, <code>MiB</code></td><td><code>1 KiB = 1024 bytes</code>, <code>1 pages = 4096 bytes</code>, <code>1 MiB = 1024 KiB</code></td></tr>
+<tr><td>Block count</td><td><code>blocks</code></td><td>Compatible only with <code>blocks</code></td></tr>
+<tr><td>Durations</td><td><code>ns</code>, <code>us</code>, <code>ms</code>, <code>s</code></td><td><code>1 us = 1000 ns</code>, <code>1 ms = 1000 us</code>, <code>1 s = 1000 ms</code></td></tr>
+</tbody>
+</table>
+</div>
+
+<ul>
+<li><code>+</code>, <code>-</code>, and comparisons accept identical or compatible units and return the finer unit.</li>
+<li><code>*</code> accepts <code>unit * scalar</code> or <code>scalar * unit</code> and refuses <code>unit * unit</code>.</li>
+<li><code>/</code> accepts <code>unit / scalar</code> (preserving the unit) or <code>unit / compatible_unit</code> (producing a dimensionless <code>Integer</code>).</li>
+<li>Mixing incompatible families (<code>64 MiB + 1</code>, <code>1 MiB + 1 ms</code>, <code>1 pages + 1 blocks</code>) stops with <code>Unit_Mismatch</code>.</li>
+</ul>
+
+<pre class="lex" data-expect="{ budget = 1536 KiB, ratio = 4, remaining = 750 ms }"><code>{
+  budget    = 1 MiB + 512 KiB,
+  remaining = 1 s - 250 ms,
+  ratio     = 16 KiB / 1 pages,
+}</code></pre>
+
+<h2>List functions</h2>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Function</th><th>Signature</th><th>Behavior</th></tr>
+</thead>
+<tbody>
+<tr><td><code>map</code></td><td><code>map(list, fn)</code></td><td>Applies a 1-parameter function to each item in order.</td></tr>
+<tr><td><code>filter</code></td><td><code>filter(list, pred)</code></td><td>Keeps items where boolean predicate <code>pred</code> returns <code>true</code>.</td></tr>
+<tr><td><code>fold</code></td><td><code>fold(list, init, fn)</code></td><td>Iterative left fold <code>fn(acc, item)</code> in O(1) stack space.</td></tr>
+<tr><td><code>zip</code></td><td><code>zip(left, right)</code></td><td>Pairs elements as <code>{ first, second }</code> up to the shorter length.</td></tr>
+<tr><td><code>len</code></td><td><code>len(list_or_text)</code></td><td>Returns item count of a <code>List</code> or UTF-8 Unicode code point count of a <code>Text</code>.</td></tr>
+<tr><td><code>at</code></td><td><code>at(list, index)</code></td><td>Returns the 0-based item; refuses negative, out-of-bounds, or unit indices.</td></tr>
+<tr><td><code>slice</code></td><td><code>slice(list, start, end)</code></td><td>Returns the sub-list <code>[start, end)</code>; checks bounds strictly.</td></tr>
+<tr><td><code>any</code></td><td><code>any(list, pred)</code></td><td>Short-circuiting existential boolean test.</td></tr>
+<tr><td><code>all</code></td><td><code>all(list, pred)</code></td><td>Short-circuiting universal boolean test.</td></tr>
+<tr><td><code>flat_map</code></td><td><code>flat_map(list, fn)</code></td><td>Maps each item to a <code>List</code> and flattens in one pass.</td></tr>
+<tr><td><code>unique</code></td><td><code>unique(list)</code></td><td>Deduplicates scalar items preserving first-seen order.</td></tr>
+<tr><td><code>sort_by</code></td><td><code>sort_by(list, key_fn)</code></td><td>Stable ascending merge sort by unit-compatible <code>Integer</code> or <code>Text</code> key.</td></tr>
+</tbody>
+</table>
+</div>
+
+<pre class="lex" data-expect="{ dedup = [1, 2, 3], flat = [1, 10, 2, 20], sorted = [&quot;a&quot;, &quot;b&quot;, &quot;c&quot;], sums = [11, 22] }"><code>{
+  sums   = zip([10, 20], [1, 2]) |&gt; map(({ first, second }) =&gt; first + second),
+  flat   = flat_map([1, 2], (x) =&gt; [x, x * 10]),
+  dedup  = unique([1, 2, 1, 3, 2]),
+  sorted = sort_by(["c", "a", "b"], (s) =&gt; s),
+}</code></pre>
+
+<h2>Record functions</h2>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Function</th><th>Signature</th><th>Behavior</th></tr>
+</thead>
+<tbody>
+<tr><td><code>fields</code></td><td><code>fields(rec)</code></td><td>Returns field names in canonical ascending UTF-8 order without forcing values.</td></tr>
+<tr><td><code>values</code></td><td><code>values(rec)</code></td><td>Forces and returns field values in canonical ascending key order.</td></tr>
+<tr><td><code>has</code></td><td><code>has(rec, name)</code></td><td>Checks whether <code>name</code> exists in <code>rec</code> without forcing any field.</td></tr>
+<tr><td><code>extend</code></td><td><code>extend(a, b)</code></td><td>Lazily adds and overrides fields from <code>b</code> onto <code>a</code>.</td></tr>
+<tr><td><code>merge_deep</code></td><td><code>merge_deep(a, b)</code></td><td>Recursively merges nested records lazily within 64 nesting levels.</td></tr>
+<tr><td><code>from_entries</code></td><td><code>from_entries(list)</code></td><td>Builds a canonical record from <code>[{ name = Text, value = any }]</code>, refusing duplicates.</td></tr>
+</tbody>
+</table>
+</div>
+
+<pre class="lex" data-expect="{ has_a = true, keys = [&quot;a&quot;, &quot;b&quot;], merged = { net = { host = &quot;h&quot;, port = 80 } } }"><code>let
+  r = { b = 1 / 0, a = 1 }
+in
+  {
+    keys   = fields(r),
+    has_a  = has(r, "a"),
+    merged = merge_deep({ net = { port = 80 } }, { net = { host = "h" } }),
+  }</code></pre>
+
+<h2>Text functions</h2>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Function</th><th>Signature</th><th>Behavior</th></tr>
+</thead>
+<tbody>
+<tr><td><code>split</code></td><td><code>split(text, sep)</code></td><td>Splits <code>text</code> by non-empty <code>sep</code> into a <code>List</code> of <code>Text</code>.</td></tr>
+<tr><td><code>join_text</code></td><td><code>join_text(list, sep)</code></td><td>Joins a <code>List</code> of <code>Text</code> with <code>sep</code>.</td></tr>
+<tr><td><code>starts_with</code></td><td><code>starts_with(text, prefix)</code></td><td>Tests whether <code>text</code> begins with <code>prefix</code>.</td></tr>
+<tr><td><code>ends_with</code></td><td><code>ends_with(text, suffix)</code></td><td>Tests whether <code>text</code> ends with <code>suffix</code>.</td></tr>
+<tr><td><code>contains</code></td><td><code>contains(text, needle)</code></td><td>Tests whether <code>text</code> contains substring <code>needle</code>.</td></tr>
+<tr><td><code>replace_text</code></td><td><code>replace_text(text, old, new)</code></td><td>Replaces every non-overlapping occurrence of non-empty <code>old</code> with <code>new</code>.</td></tr>
+</tbody>
+</table>
+</div>
+
+<pre class="lex" data-expect="{ codepoints = 4, joined = &quot;a-b-c&quot;, replaced = &quot;baz bar baz&quot; }"><code>{
+  codepoints = len("café"),
+  joined     = split("a,b,c", ",") |&gt; join_text("-"),
+  replaced   = replace_text("foo bar foo", "foo", "baz"),
+}</code></pre>
+
+<h2>Assertions and tracing</h2>
+
+<ul>
+<li><code>assert(cond, msg, value)</code> checks boolean <code>cond</code>; on <code>false</code> it forces <code>Text</code> <code>msg</code> and stops with <code>Assertion_Failed</code>; on <code>true</code> it skips <code>msg</code> and returns <code>value</code> in tail position.</li>
+<li><code>trace(msg, value)</code> appends <code>Text</code> <code>msg</code> to the caller-supplied bounded <code>Trace_Log</code> with zero ambient I/O and returns <code>value</code> in tail position.</li>
+</ul>
+
+<pre class="lex" data-expect="5010"><code>let port = 5010 in assert(port &gt; 0, "port must be positive", port)</code></pre>
+</main>
+</body>
+</html>

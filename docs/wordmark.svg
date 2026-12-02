@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg viewBox="0 0 340 96" width="340" height="96" version="1.1" xmlns="http://www.w3.org/2000/svg">
+  <rect x="4" y="10" width="76" height="76" rx="10" fill="#ffffff" stroke="#141414" stroke-width="4"/>
+  <path d="M 29 29 L 29 67" fill="none" stroke="#141414" stroke-width="6.5" stroke-linecap="round"/>
+  <path d="M 41 33 L 61 48 L 41 63" fill="none" stroke="#b3261e" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="104" y="69" fill="#141414" font-family="'Latin Modern Roman', 'CMU Serif', Georgia, serif" font-style="italic" font-size="68" letter-spacing="1">lex</text>
+</svg>

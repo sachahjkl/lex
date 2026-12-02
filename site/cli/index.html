@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI &amp; Embedding · Lex</title>
+<meta name="description" content="Using the standalone lex CLI, lossless JSON projection, and embedding the freestanding Odin packages.">
+</head>
+<body>
+<main>
+<h1>CLI &amp; Embedding</h1>
+
+<p>The standalone <code>lex</code> binary evaluates, formats, lints, and checks <code>.lex</code> files directly from the command line, and every underlying package in <code>src/</code> embeds cleanly without external dependencies.</p>
+
+<h2>Command-line reference</h2>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Command</th><th>Action</th></tr>
+</thead>
+<tbody>
+<tr><td><code>lex eval &lt;file&gt; [field_path] [--json]</code></td><td>Evaluates a <code>.lex</code> file in pure declaration mode; prints Lex notation or lossless JSON projection.</td></tr>
+<tr><td><code>lex eval -e &lt;expr&gt; [field_path] [--json]</code></td><td>Evaluates an inline Lex expression without creating a temporary file.</td></tr>
+<tr><td><code>lex fmt [--check] &lt;file&gt;...</code></td><td>Formats files canonically in place, or exits with status 1 under <code>--check</code> if any file differs.</td></tr>
+<tr><td><code>lex lint &lt;file&gt;...</code></td><td>Runs static token and AST diagnostics and exits with status 1 on any finding.</td></tr>
+<tr><td><code>lex check &lt;file&gt;...</code></td><td>Runs <code>fmt --check</code>, <code>lint</code>, and pure declaration evaluation on each file.</td></tr>
+<tr><td><code>lex version</code></td><td>Prints the <code>lex</code> version.</td></tr>
+<tr><td><code>lex --help</code></td><td>Displays usage and command summary.</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>Global styling option <code>--color=auto|always|never</code> controls semantic ANSI output; <code>auto</code> emits plain text when piped or when <code>NO_COLOR</code> is set.</p>
+
+<h2>Lossless JSON projection (<code>--json</code>)</h2>
+
+<p>Host tools such as <code>jq</code> read evaluated Lex values through <code>lex eval --json</code>. The projection is total and injective: records, lists, strings, booleans, and IEEE-754 exact integers within <code>±(2<sup>53</sup> - 1)</code> map to native JSON, while every other kind uses a single <code>$</code>-prefixed tag key that no Lex field name can collide with.</p>
+
+<pre class="lex" data-expect-json="{&quot;host&quot;:&quot;cache.modus.systems&quot;,&quot;limit&quot;:{&quot;$integer&quot;:&quot;9007199254740992&quot;},&quot;memory&quot;:{&quot;$integer&quot;:&quot;64&quot;,&quot;$unit&quot;:&quot;MiB&quot;},&quot;mode&quot;:{&quot;$member&quot;:&quot;Verify&quot;}}"><code>{
+  host   = "cache.modus.systems",
+  memory = 64 MiB,
+  mode   = .Verify,
+  limit  = 9007199254740992,
+}</code></pre>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Lex value</th><th>JSON form</th></tr>
+</thead>
+<tbody>
+<tr><td>Record, List, Text, Boolean</td><td>Native JSON object (keys sorted by UTF-8 bytes), array, string, boolean</td></tr>
+<tr><td>Integer within <code>±9007199254740991</code></td><td>Native JSON number</td></tr>
+<tr><td>Integer past <code>±9007199254740991</code></td><td><code>{"$integer":"&lt;decimal&gt;"}</code></td></tr>
+<tr><td>Integer with unit</td><td><code>{"$integer":"&lt;decimal&gt;","$unit":"&lt;unit&gt;"}</code></td></tr>
+<tr><td>Member / Flag set</td><td><code>{"$member":"Name"}</code> / <code>{"$flag_set":["Read","Write"]}</code></td></tr>
+<tr><td>Hash / Module / Tree</td><td><code>{"$hash":"blake3:..."}</code> / <code>{"$module":"blake3:..."}</code> / <code>{"$tree":"blake3:..."}</code></td></tr>
+<tr><td>Store / Recipe / Described</td><td><code>{"$store":...}</code> / <code>{"$recipe":...}</code> / <code>{"$described":{"value":...,"description":...}}</code></td></tr>
+<tr><td>Plan / Lexicon</td><td><code>{"$plan":{...}}</code> / <code>{"$lexicon":{...}}</code></td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>Embedding the freestanding packages</h2>
+
+<p>Pass <code>-collection:lex=src</code> to Odin to import any standalone package directly:</p>
+
+<ul>
+<li><code>lex:parser</code> — compact 16-byte SoA syntax tree and interner (<code>parse_console</code>, <code>parse_declaration</code>).</li>
+<li><code>lex:evaluator</code> — bytecode compiler, lazy thunk-graph VM, query cache, and canonical serializer.</li>
+<li><code>lex:tools</code> — caller-buffered canonical formatter (<code>lex_format</code>) and static linter (<code>lex_lint_with_storage</code>).</li>
+<li><code>lex:metadata</code> — offline SPDX license expression parser and lexicon metadata validator.</li>
+<li><code>lex:pins</code> — canonical <code>pins.lex</code> reader and sorted text writer.</li>
+<li><code>lex:output</code> — canonical binary declaration output reader/writer and domain-separated recipe hasher.</li>
+</ul>
+</main>
+</body>
+</html>

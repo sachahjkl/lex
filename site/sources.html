@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sources &amp; Credits · Lex</title>
+<meta name="description" content="Languages, virtual machines, cryptography, refused designs, typography, and licenses behind Lex.">
+</head>
+<body>
+<main>
+<h1>Sources &amp; Credits</h1>
+
+<p>Lex draws on declarative build languages, typed shells, compact bytecode virtual machines, and content-addressed storage. Each entry below records what influenced Lex or why an alternative was refused.</p>
+
+<h2>Language and declaration lineages</h2>
+
+<ul class="source-list">
+<li>
+<strong><a href="https://nixos.org/">Nix</a></strong> &mdash; Eelco Dolstra.<br>
+Lazy attribute-set evaluation for declarative builds and content-addressed derivation inputs. Lex keeps lazy record thunks and input overrides, while refusing ambient channels, registries, string-based <code>follows</code>, implicit <code>rec</code> self-binding, and unconstrained dynamic key merging in <code>with</code>.
+</li>
+<li>
+<strong><a href="https://nickel-lang.org/">Nickel</a></strong> and <strong><a href="https://dhall-lang.org/">Dhall</a></strong>.<br>
+Typed configuration and pure termination-bounded evaluation. Lex adopts strict override checks and total pure declaration borders while keeping syntax minimal and shared with an interactive console mode.
+</li>
+<li>
+<strong><a href="https://www.nushell.sh/">Nushell</a></strong> &mdash; Structured table pipelines.<br>
+Typed tables and structured <code>|&gt;</code> pipelines replacing ad-hoc text parsing between commands. Lex enforces that text always stops at the evaluator border.
+</li>
+<li>
+<strong><a href="https://github.com/sachahjkl/modus">Modus</a></strong>.<br>
+The originating operating system where Lex serves both the interactive console and sandboxed declaration evaluation, extracted here as a standalone reusable language and CLI.
+</li>
+</ul>
+
+<h2>Parser, bytecode VM, and data structures</h2>
+
+<ul class="source-list">
+<li>
+<strong>Compact structure-of-arrays syntax trees</strong> &mdash; Inspired by <a href="https://ziglang.org/">Zig</a> (<code>Ast.zig</code>) and <a href="https://docs.carbon-lang.dev/toolchain">Carbon</a>.<br>
+Every syntax node in <code>lex:parser</code> is a fixed 16-byte record indexed by <code>u32</code> handles with side arrays for variable-length child lists and interned symbol IDs.
+</li>
+<li>
+<strong>Register bytecode VM and sorted record shapes</strong> &mdash; Informed by Lua 5.x register VMs and V8 hidden classes.<br>
+Flat 32-bit register instructions, caller-supplied arena-backed frames, O(1) tail-call frame reuse, explicit three-state thunks (<code>Unforced -&gt; Computing -&gt; Forced</code>), and sorted <code>Record_Shape</code> tables so record composition checks field shapes without forcing values.
+</li>
+<li>
+<strong>SwissTable-style open-addressed hashing</strong> &mdash; Abseil SwissTable control-byte probing.<br>
+Used by <code>lex:hash_table</code> for string interning, record shape deduplication, and incremental query caching with zero ambient heap allocation.
+</li>
+<li>
+<strong><a href="https://srcmd.org">srcmd</a></strong>.<br>
+Intent-first design notes kept in <code>src/md/</code> beside the source code.
+</li>
+</ul>
+
+<h2>Cryptography, metadata standards, and serialization</h2>
+
+<ul class="source-list">
+<li>
+<strong><a href="https://github.com/BLAKE3-team/BLAKE3">BLAKE3</a></strong> &mdash; Jack O&rsquo;Connor, Jean-Philippe Aumasson, Samuel Neves, and Zooko Wilcox-O&rsquo;Hearn.<br>
+Domain-separated content hashing for trees, declaration references, and recipes, implemented freestanding in <code>src/blake3/</code>.
+</li>
+<li>
+<strong><a href="https://spdx.org/licenses/">SPDX License List</a></strong> &mdash; Linux Foundation SPDX project.<br>
+Pinned license and exception identifiers validated offline by <code>src/metadata/</code>.
+</li>
+<li>
+<strong><a href="https://datatracker.ietf.org/doc/html/rfc8259">RFC 8259</a></strong> (JSON, Section 6).<br>
+Defines the <code>±(2<sup>53</sup> - 1)</code> exact integer range governing native numbers versus tagged <code>{"$integer":"..."}</code> values in <code>lex eval --json</code>.
+</li>
+</ul>
+
+<h2>Typography, icons, and tooling</h2>
+
+<ul class="source-list">
+<li>
+<strong><a href="https://odin-lang.org">Odin</a></strong> &mdash; Ginger Bill.<br>
+Implementation language for the freestanding Lex packages, standalone CLI, and <code>tools/lextool</code>.
+</li>
+<li>
+<strong><a href="https://www.gust.org.pl/projects/e-foundry/latin-modern">Latin Modern</a></strong> &mdash; GUST.<br>
+Serif typeface used for the Lex wordmark and site typography (GUST Font License).
+</li>
+<li>
+<strong><a href="https://github.com/IBM/plex">IBM Plex Mono</a></strong> &mdash; IBM.<br>
+Monospace typeface used for code blocks and CLI reference tables (SIL Open Font License 1.1).
+</li>
+<li>
+<strong><a href="https://lucide.dev/">Lucide</a></strong>.<br>
+Minimal 24&times;24 stroke SVG icons used on the site (ISC License).
+</li>
+</ul>
+</main>
+</body>
+</html>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formatting &amp; Linting · Lex</title>
+<meta name="description" content="Idempotent canonical source formatting with lex fmt and two-pass static linting with lex lint.">
+</head>
+<body>
+<main>
+<h1>Formatting &amp; Linting</h1>
+
+<p>Content-addressed <code>.lex</code> files benefit from deterministic layout and early structural diagnostics. Both the formatter and static linter live in the freestanding <code>lex:tools</code> package with zero heap allocation and zero ambient I/O.</p>
+
+<h2>Canonical formatting (<code>lex fmt</code>)</h2>
+
+<p><code>lex fmt</code> shares the scanner of <code>lex:language</code> so token boundaries match the parser on every string escape, <code>${...}</code> interpolation, comment, hash literal, and unit suffix.</p>
+
+<pre><code>lex fmt lexicon.lex pins.lex
+lex fmt --check lexicon.lex</code></pre>
+
+<ul>
+<li><strong>Strict idempotence:</strong> <code>lex_format(lex_format(x)) == lex_format(x)</code> for every valid input.</li>
+<li><strong>Indentation:</strong> 2 spaces per multi-line nesting level (<code>{ ... }</code>, <code>[ ... ]</code>, <code>let ... in</code>), plus one continuation indent for lines beginning with <code>|&gt;</code>.</li>
+<li><strong>Source field order:</strong> record field order stays intact so comments and author grouping never shift. Canonical key sorting happens at evaluator output and in <code>pins.lex</code>.</li>
+<li><strong>Multi-line blocks:</strong> a block expands across lines if it holds a comment, contains an existing newline and is non-empty, or exceeds the 100-byte width target. Empty containers collapse to <code>{}</code>, <code>[]</code>, and <code>()</code>.</li>
+<li><strong>Trailing newline:</strong> trailing spaces on every line are stripped, consecutive blank lines collapse to one, and non-empty files end with one <code>\n</code>.</li>
+</ul>
+
+<pre class="lex" data-check-fmt="true" data-expect="{ host = &quot;cache.modus.systems&quot;, memory = 64 MiB, port = 5010 }"><code>let
+  host = "cache.modus.systems",
+  port = 5010
+in
+{ host = host, port = port, memory = 64 MiB }</code></pre>
+
+<h2>Static linting (<code>lex lint</code>)</h2>
+
+<p><code>lex lint</code> checks files without running effects and reports <code>path:line:column: severity: kind: message</code> diagnostics in two passes:</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Severity</th><th>Kind</th><th>Condition detected</th></tr>
+</thead>
+<tbody>
+<tr><td><code>error</code></td><td><code>malformed_token</code></td><td>Unterminated strings, unknown bytes, or invalid <code>blake3:...</code> hashes.</td></tr>
+<tr><td><code>error</code></td><td><code>parse_error</code></td><td>Syntax errors reported by <code>lex:parser</code>.</td></tr>
+<tr><td><code>error</code></td><td><code>duplicate_record_field</code></td><td>Two fields with the same name in one record literal.</td></tr>
+<tr><td><code>error</code></td><td><code>empty_pipe_target</code></td><td>Missing or non-callable right stage after <code>|&gt;</code>.</td></tr>
+<tr><td><code>warning</code></td><td><code>empty_expression</code></td><td>Empty or comment-only files.</td></tr>
+<tr><td><code>warning</code></td><td><code>unused_binding</code></td><td><code>let</code> bindings never referenced by sibling bindings or body.</td></tr>
+<tr><td><code>warning</code></td><td><code>shadowed_binding</code></td><td><code>let</code> bindings hiding an enclosing binding or lambda parameter.</td></tr>
+<tr><td><code>warning</code></td><td><code>redundant_parentheses</code></td><td>Double parentheses <code>((x))</code> or single-atom <code>(atom)</code>.</td></tr>
+<tr><td><code>warning</code></td><td><code>empty_record</code>, <code>empty_list</code></td><td>Empty <code>{}</code> (except top-level empty <code>pins.lex</code>) or <code>[]</code> literals.</td></tr>
+</tbody>
+</table>
+</div>
+</main>
+</body>
+</html>
