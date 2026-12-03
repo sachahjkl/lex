@@ -14,7 +14,7 @@ Provide a standalone `lex` binary for evaluating, formatting, linting, and check
 
 - **CLI (`src/cli`):** exposes `lex eval <file> [field_path] [--json]`, `lex eval -e <expr> [--json]`, `lex fmt [--check] <file>...`, `lex lint <file>...`, `lex check <file>...`, `lex version`, and `lex --help`.
 - **JSON projection:** maps records, lists, strings, booleans, and exact IEEE-754 safe integers (`±(2^53 - 1)`) to native JSON and tags out-of-range integers, unit integers, hashes, members, flag sets, recipes, stores, plans, lexicons, and `described` wrappers with unambiguous `$`-prefixed object keys.
-- **Site (`tools/lextool/site.odin` & `site/`):** uses the real Lex tokenizer for syntax highlighting, builds a 3-column documentation layout with search and `site/SKILL.md`, writes `CNAME` (`lex.modus.systems`), and verifies every internal link, `#anchor`, `SKILL.md` URL, and evaluated code block.
+- **Site (`tools/lextool/commands/site.fm` & `site/`):** uses the real Lex tokenizer for syntax highlighting, builds a 3-column documentation layout with search and `site/SKILL.md`, writes `CNAME` (`lex.modus.systems`), and verifies every internal link, `#anchor`, `SKILL.md` URL, and evaluated code block.
 
 ## Refused forms
 

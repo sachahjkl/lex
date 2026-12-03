@@ -1,17 +1,18 @@
 # lex: rules for agents
 
-Lex is a typed, lazy expression and declaration language with one parser, one bytecode evaluator, a canonical formatter, and a static linter. Read [src/md/README.md](src/md/README.md) before any change.
+Lex is a typed, lazy expression and declaration language with one parser, one bytecode evaluator, a canonical formatter, and a static linter. It is implemented in pure Formula with zero external runtime dependencies. Read [src/md/README.md](src/md/README.md) before any change.
 
 ## Build and test
 
 Run every automation step from the root of the repository inside `nix develop`:
 
-- `odin run tools/lextool -collection:lex=src -- check`: checks the format of `changelog.d/` fragments and `ROADMAP.md`.
-- `odin run tools/lextool -collection:lex=src -- build`: builds the standalone `build/lex` CLI binary.
-- `odin run tools/lextool -collection:lex=src -- test`: runs all unit tests across `src/`.
-- `odin run tools/lextool -collection:lex=src -- docs_verify`: evaluates every verified Lex example in `site/` and `site/SKILL.md` against the real evaluator.
-- `odin run tools/lextool -collection:lex=src -- site`: builds `build/site/` and checks links, anchors, `SKILL.md`, and live examples.
-- `odin run tools/lextool -collection:lex=src -- ci`: runs `check`, package typechecks, `build`, `test`, `site`, and `docs_verify`.
+- Build the project tool once: `formula --collection lex=src --out build build tools/lextool/build.fm`
+- `./build/lextool check`: checks the format of `changelog.d/` fragments and `ROADMAP.md`.
+- `./build/lextool build [--release] [--windows]`: builds the standalone `build/lex` (or `build/lex.exe`) CLI binary.
+- `./build/lextool test`: runs all unit tests in `tests/` in both debug and `--release` modes via `formula test`.
+- `./build/lextool docs_verify`: evaluates every verified Lex example in `site/` and `site/SKILL.md` against the real evaluator.
+- `./build/lextool site`: builds `build/site/` and checks links, anchors, `SKILL.md`, and live examples.
+- `./build/lextool ci`: runs `check`, package checks, `build --release`, `test`, `docs_verify`, and `site`.
 
 ## Intent
 
@@ -48,7 +49,7 @@ Apply these before writing code:
 
 ## Rules
 
-- Keep every package in `src/` free of ambient I/O and external runtime dependencies.
+- Keep every package in `src/` (except `src/driver` and `src/cli`) free of ambient I/O and external runtime dependencies.
 - Write comments and commit messages in English. Comments explain why, not what.
 - Write all automation in `tools/lextool`. Do not add shell, batch, Python, or Node scripts.
 - Commit under `sachahjkl <sacha@sacha.house>` with no attribution trailer and no session link.

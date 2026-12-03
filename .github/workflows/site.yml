@@ -11,6 +11,7 @@ on:
       - "docs/wordmark.svg"
       - "src/**"
       - "tools/lextool/**"
+      - "build.fm"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
@@ -29,7 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix develop -c odin run tools/lextool -collection:lex=src -- site
+      - run: |
+          nix develop -c formula --collection lex=src --out build build tools/lextool/build.fm
+          nix develop -c ./build/lextool site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/site

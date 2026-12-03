@@ -12,7 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - name: Run lextool ci
-        run: nix develop -c odin run tools/lextool -collection:lex=src -- ci
+      - name: Build lextool and run ci
+        run: |
+          nix develop -c formula --collection lex=src --out build build tools/lextool/build.fm
+          nix develop -c ./build/lextool ci
       - name: Run nix flake check
         run: nix flake check --no-write-lock-file

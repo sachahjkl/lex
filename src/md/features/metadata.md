@@ -7,7 +7,7 @@ Keep lexicon descriptions, license expressions, source provenance, and dependenc
 ## Constraints
 
 - `described(value, meta)` is transparent to value consumers and stripped before recipe or tree hashing so prose edits trigger zero rebuilds.
-- SPDX expressions validate against the pinned SPDX License List and Exceptions in `src/metadata/spdx_list.odin` without network access.
+- SPDX expressions validate against the pinned SPDX License List and Exceptions in `src/metadata/spdx_list.fm` without network access.
 - `pins.lex` is read only through the Lex evaluator and validated by `src/pins` into one canonical field-sorted form.
 
 ## Chosen form

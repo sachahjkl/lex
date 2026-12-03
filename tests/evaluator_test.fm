@@ -1,0 +1,129 @@
+module evaluator_test
+
+import "evaluator_suite"
+import "formula:memory"
+import "formula:os"
+import "formula:testing"
+
+// run: run_all() == 0
+
+run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
+	mark := memory.arena_mark(arena)
+	fn(t, arena)
+	memory.arena_reset(arena, mark)
+}
+
+run_all :: proc() -> int {
+	slab, ok := os.memory_allocate(128 * 1024 * 1024)
+	if !ok do return -1
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	t: testing.T
+
+	// declaration_test.fm (17 tests)
+	run_one(&t, &arena, evaluator_suite.declaration_store_takes_one_flag_set)
+	run_one(&t, &arena, evaluator_suite.declaration_laziness_is_strict)
+	run_one(&t, &arena, evaluator_suite.declaration_cycle_detection)
+	run_one(&t, &arena, evaluator_suite.declaration_bounds_and_recursion)
+	run_one(&t, &arena, evaluator_suite.declaration_refuses_effects_and_hostile_imports)
+	run_one(&t, &arena, evaluator_suite.declaration_map_filter_pipe_and_comparisons)
+	run_one(&t, &arena, evaluator_suite.declaration_end_to_end_pins_lexicon_and_plan)
+	run_one(&t, &arena, evaluator_suite.a_declaration_is_read_from_a_tree)
+	run_one(&t, &arena, evaluator_suite.a_refused_recipe_says_why)
+	run_one(&t, &arena, evaluator_suite.the_largest_recipe_fits_its_written_arguments)
+	run_one(&t, &arena, evaluator_suite.a_record_has_the_most_fields_and_the_pool_the_most_names)
+	run_one(&t, &arena, evaluator_suite.a_declaration_file_past_64_kib_takes_a_larger_scale)
+	run_one(&t, &arena, evaluator_suite.declaration_shape_hash_index_and_overlay_compaction)
+	run_one(&t, &arena, evaluator_suite.a_dotted_call_into_a_binding_takes_its_defaults)
+	run_one(&t, &arena, evaluator_suite.declaration_parse_refusal_output_reads)
+	run_one(&t, &arena, evaluator_suite.declaration_refuses_follow_and_keys)
+	run_one(&t, &arena, evaluator_suite.declaration_docs_lex_examples_evaluate)
+
+	// described_test.fm (5 tests)
+	run_one(&t, &arena, evaluator_suite.described_recipe_hash_is_unchanged)
+	run_one(&t, &arena, evaluator_suite.described_nested_replaces_whole)
+	run_one(&t, &arena, evaluator_suite.described_with_drops_description)
+	run_one(&t, &arena, evaluator_suite.described_transparent_in_uses)
+	run_one(&t, &arena, evaluator_suite.source_provenance_rules)
+
+	// kept_list_test.fm (4 tests)
+	run_one(&t, &arena, evaluator_suite.a_kept_list_is_refused_past_its_bounds_with_an_error_record)
+	run_one(&t, &arena, evaluator_suite.a_kept_list_refuses_the_items_of_its_line)
+	run_one(&t, &arena, evaluator_suite.two_full_kept_lists_do_not_fit_in_one_line)
+	run_one(&t, &arena, evaluator_suite.a_kept_list_is_a_copy_that_its_own_change_reads)
+
+	// lex_evaluator_test.fm (23 tests)
+	run_one(&t, &arena, evaluator_suite.evaluation_budget_at_its_bound)
+	run_one(&t, &arena, evaluator_suite.evaluation_declaration_refuses_an_effect)
+	run_one(&t, &arena, evaluator_suite.evaluation_refusals)
+	run_one(&t, &arena, evaluator_suite.evaluation_refuses_a_text_past_the_bound)
+	run_one(&t, &arena, evaluator_suite.evaluation_ends_at_its_first_refusal)
+	run_one(&t, &arena, evaluator_suite.evaluation_forces_a_thunk_once)
+	run_one(&t, &arena, evaluator_suite.evaluation_runs_the_effects_in_the_order_of_the_data)
+	run_one(&t, &arena, evaluator_suite.evaluation_values)
+	run_one(&t, &arena, evaluator_suite.evaluation_refusals_of_the_forms)
+	run_one(&t, &arena, evaluator_suite.evaluation_of_members)
+	run_one(&t, &arena, evaluator_suite.evaluation_of_flag_sets)
+	run_one(&t, &arena, evaluator_suite.evaluation_order_of_the_forms)
+	run_one(&t, &arena, evaluator_suite.evaluation_values_of_the_forms)
+	run_one(&t, &arena, evaluator_suite.evaluation_refusals_of_functions)
+	run_one(&t, &arena, evaluator_suite.evaluation_refused_argument_of_a_function)
+	run_one(&t, &arena, evaluator_suite.evaluation_hostile_values_of_functions)
+	run_one(&t, &arena, evaluator_suite.evaluation_order_of_functions)
+	run_one(&t, &arena, evaluator_suite.evaluation_values_of_functions)
+	run_one(&t, &arena, evaluator_suite.evaluation_of_a_thin_arrow_runs_nothing)
+	run_one(&t, &arena, evaluator_suite.evaluation_takes_back_the_items_of_a_kept_list)
+	run_one(&t, &arena, evaluator_suite.evaluation_stack_measure)
+	run_one(&t, &arena, evaluator_suite.evaluation_runs_chained_and_nested_conditions)
+	run_one(&t, &arena, evaluator_suite.evaluation_empty_record_zeroed_and_hash_field_literal)
+
+	// lexicon_references_test.fm (14 tests)
+	run_one(&t, &arena, evaluator_suite.an_input_with_no_tree_or_no_pin_is_refused)
+	run_one(&t, &arena, evaluator_suite.the_outputs_of_a_lexicon_are_its_value)
+	run_one(&t, &arena, evaluator_suite.an_input_with_a_reserved_name_is_refused)
+	run_one(&t, &arena, evaluator_suite.the_catalog_is_refused_in_a_lexicon)
+	run_one(&t, &arena, evaluator_suite.a_cycle_between_two_lexicons_stops)
+	run_one(&t, &arena, evaluator_suite.an_input_is_a_source_or_a_declaration)
+	run_one(&t, &arena, evaluator_suite.here_is_the_tree_of_its_own_declaration)
+	run_one(&t, &arena, evaluator_suite.an_input_reads_the_outputs_of_its_pinned_lexicon)
+	run_one(&t, &arena, evaluator_suite.subtree_entries_and_field_read_the_nodes)
+	run_one(&t, &arena, evaluator_suite.an_output_entry_names_its_recipe)
+	run_one(&t, &arena, evaluator_suite.an_input_override_replaces_the_pin)
+	run_one(&t, &arena, evaluator_suite.a_lexicon_that_reads_itself_stops)
+	run_one(&t, &arena, evaluator_suite.missing_pins_blob_reports_tree_absent)
+	run_one(&t, &arena, evaluator_suite.local_lexicon_override_refused_and_cache_hashes_overrides)
+
+	// lex_measure_test.fm (1 test)
+	run_one(&t, &arena, evaluator_suite.lex_measure_suite)
+
+	// lex_v2_l4_test.fm (4 tests)
+	run_one(&t, &arena, evaluator_suite.l4_string_escapes_and_interpolation)
+	run_one(&t, &arena, evaluator_suite.l4_boolean_ops_and_list_concat)
+	run_one(&t, &arena, evaluator_suite.l4_record_destructuring)
+	run_one(&t, &arena, evaluator_suite.l4_pure_stdlib_and_diagnostics)
+
+	// lex_v3_test.fm (8 tests)
+	run_one(&t, &arena, evaluator_suite.v3_nested_with_overrides)
+	run_one(&t, &arena, evaluator_suite.v3_record_shorthand_punning)
+	run_one(&t, &arena, evaluator_suite.v3_typed_unit_literals_and_algebra)
+	run_one(&t, &arena, evaluator_suite.v3_dynamic_record_construction)
+	run_one(&t, &arena, evaluator_suite.v3_pattern_matching)
+	run_one(&t, &arena, evaluator_suite.v3_safe_field_fallback)
+	run_one(&t, &arena, evaluator_suite.v3_core_list_and_text_stdlib)
+	run_one(&t, &arena, evaluator_suite.v3_param_annotations_and_defaults)
+
+	// query_cache_test.fm (7 tests)
+	run_one(&t, &arena, evaluator_suite.query_cache_carve_refusals)
+	run_one(&t, &arena, evaluator_suite.query_cache_l1_and_l2_hits_and_leaf_invalidation)
+	run_one(&t, &arena, evaluator_suite.query_cache_early_cutoff_on_internal_refactor)
+	run_one(&t, &arena, evaluator_suite.query_cache_negative_shape_dependencies)
+	run_one(&t, &arena, evaluator_suite.query_cache_closure_fallback_and_trace_opt_out)
+	run_one(&t, &arena, evaluator_suite.query_cache_new_transitive_import_and_bounded_eviction)
+	run_one(&t, &arena, evaluator_suite.query_cache_lazy_trace_distinct_roots_budget_and_partial_dep_failure)
+
+	// stack_limit_test.fm (1 test)
+	evaluator_suite.the_thread_of_a_test_holds_the_stack_bound(&t)
+
+	return t.failed
+}

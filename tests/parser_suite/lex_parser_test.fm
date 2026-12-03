@@ -1,0 +1,1558 @@
+module parser_suite
+
+import "formula:format"
+import "formula:memory"
+import "formula:strings"
+import "formula:testing"
+import "lex:hash_table"
+import console_condition "lex:language"
+import "lex:parser"
+import value_kinds "lex:units"
+
+Parser_Ctx :: struct {
+	arena: ^memory.Arena,
+	buf:   ^parser.Console_Tree_Buffers,
+	tree:  ^parser.Syntax_Tree,
+}
+
+@(private = "file")
+test_form_of :: proc "contextless" (data: rawptr, command_name: string, index: int) -> parser.Parameter_Form {
+	switch {
+	case command_name == "where" && index == 1:
+		return .Condition
+	case command_name == "facts" && index == 1:
+		return .Fact_Name
+	case command_name == "columns" && index == 1:
+		return .Field_Names
+	}
+	return .Expression
+}
+
+@(private = "file")
+parse_with :: proc(ctx: ^Parser_Ctx, text: string, lookup: parser.Form_Lookup) -> ^parser.Syntax_Tree {
+	parser.parse_console(text, lookup, ctx.buf, ctx.tree)
+	return ctx.tree
+}
+
+@(private = "file")
+parse_of :: proc(ctx: ^Parser_Ctx, text: string) -> ^parser.Syntax_Tree {
+	return parse_with(ctx, text, {form_of = test_form_of})
+}
+
+@(private = "file")
+repeat_string :: proc(arena: ^memory.Arena, text: string, count: int) -> string {
+	b := strings.builder_make(arena)
+	for _ in 0 ..< count {
+		_ = strings.builder_append_string(&b, text)
+	}
+	return strings.builder_to_string(&b)
+}
+
+@(private = "file")
+concat2 :: proc(arena: ^memory.Arena, a: string, b: string) -> string {
+	sb := strings.builder_make(arena)
+	_ = strings.builder_append_string(&sb, a)
+	_ = strings.builder_append_string(&sb, b)
+	return strings.builder_to_string(&sb)
+}
+
+@(private = "file")
+concat3 :: proc(arena: ^memory.Arena, a: string, b: string, c: string) -> string {
+	sb := strings.builder_make(arena)
+	_ = strings.builder_append_string(&sb, a)
+	_ = strings.builder_append_string(&sb, b)
+	_ = strings.builder_append_string(&sb, c)
+	return strings.builder_to_string(&sb)
+}
+
+@(private = "file")
+make_decl_storage :: proc(arena: ^memory.Arena, node_cap: int) -> parser.Tree_Storage {
+	nodes, ok1 := memory.arena_allocate_slice(arena, parser.Ast_Node, node_cap)
+	assert(ok1)
+	extra, ok2 := memory.arena_allocate_slice(arena, parser.Node_Index, node_cap)
+	assert(ok2)
+	scratch, ok3 := memory.arena_allocate_slice(arena, parser.Node_Index, node_cap)
+	assert(ok3)
+	ints, ok4 := memory.arena_allocate_slice(arena, i64, max(64, node_cap / 8))
+	assert(ok4)
+	bindings, ok5 := memory.arena_allocate_slice(arena, parser.Node_Index, node_cap)
+	assert(ok5)
+	functions, ok6 := memory.arena_allocate_slice(arena, parser.Node_Index, node_cap)
+	assert(ok6)
+
+	groups := hash_table.slice_index_groups_for_entries(max(64, node_cap))
+	ctrl, ok7 := memory.arena_allocate_slice(arena, u8, groups * hash_table.GROUP_WIDTH)
+	assert(ok7)
+	refs, ok8 := memory.arena_allocate_slice(arena, u32, groups * hash_table.GROUP_WIDTH)
+	assert(ok8)
+	spans, ok9 := memory.arena_allocate_slice(arena, parser.Sym_Span, max(64, node_cap) + 1)
+	assert(ok9)
+	sbytes, ok10 := memory.arena_allocate_slice(arena, u8, max(4096, node_cap * 16))
+	assert(ok10)
+	interner, ok11 := memory.arena_allocate(arena, parser.String_Interner)
+	assert(ok11)
+	init_ok: bool
+	interner^, init_ok = parser.interner_init(ctrl, refs, spans, sbytes, 0x1E7_0001)
+	assert(init_ok)
+
+	dctrl, ok12 := memory.arena_allocate_slice(arena, u8, groups * hash_table.GROUP_WIDTH)
+	assert(ok12)
+	drefs, ok13 := memory.arena_allocate_slice(arena, u32, groups * hash_table.GROUP_WIDTH)
+	assert(ok13)
+	dkeys, ok14 := memory.arena_allocate_slice(arena, u64, max(64, node_cap))
+	assert(ok14)
+	dnodes, ok15 := memory.arena_allocate_slice(arena, parser.Node_Index, max(64, node_cap))
+	assert(ok15)
+
+	return {
+		nodes            = nodes,
+		extra_children   = extra,
+		scratch_children = scratch,
+		int_consts       = ints,
+		bindings         = bindings,
+		functions        = functions,
+		interner         = interner,
+		dup_controls     = dctrl,
+		dup_refs         = drefs,
+		dup_keys         = dkeys,
+		dup_nodes        = dnodes,
+	}
+}
+
+@(private = "file")
+refusal_name :: proc(r: parser.Refusal) -> string {
+	switch r {
+	case .None:                        return "None"
+	case .Text_Too_Long:               return "Text_Too_Long"
+	case .Nodes_Full:                  return "Nodes_Full"
+	case .Line_Ends_Too_Soon:          return "Line_Ends_Too_Soon"
+	case .Unexpected:                  return "Unexpected"
+	case .Number_Too_Large:            return "Number_Too_Large"
+	case .Text_Without_End_Quote:      return "Text_Without_End_Quote"
+	case .Close_Parenthesis_Missing:   return "Close_Parenthesis_Missing"
+	case .Comma_Or_Close_Missing:      return "Comma_Or_Close_Missing"
+	case .Too_Many_Arguments:          return "Too_Many_Arguments"
+	case .Fact_Name_Missing:           return "Fact_Name_Missing"
+	case .Condition_Head_Refused:      return "Condition_Head_Refused"
+	case .Field_Name_Missing:          return "Field_Name_Missing"
+	case .Literal_Close_Missing:       return "Literal_Close_Missing"
+	case .Literal_Name_Missing:        return "Literal_Name_Missing"
+	case .Literal_Equal_Missing:       return "Literal_Equal_Missing"
+	case .Literal_Field_Twice:         return "Literal_Field_Twice"
+	case .Named_Argument_Twice:        return "Named_Argument_Twice"
+	case .Positional_After_Named:      return "Positional_After_Named"
+	case .Let_Name_Missing:            return "Let_Name_Missing"
+	case .Let_Equal_Missing:           return "Let_Equal_Missing"
+	case .Let_In_Missing:              return "Let_In_Missing"
+	case .Let_Name_Twice:              return "Let_Name_Twice"
+	case .Word_As_Name:                return "Word_As_Name"
+	case .Parameter_Name_Missing:      return "Parameter_Name_Missing"
+	case .Parameter_Twice:             return "Parameter_Twice"
+	case .Too_Many_Parameters:         return "Too_Many_Parameters"
+	case .List_Close_Missing:          return "List_Close_Missing"
+	case .Hash_Not_Valid:              return "Hash_Not_Valid"
+	case .If_Then_Missing:             return "If_Then_Missing"
+	case .If_Else_Missing:             return "If_Else_Missing"
+	case .Nesting_Too_Deep:            return "Nesting_Too_Deep"
+	case .Thin_Arrow:                  return "Thin_Arrow"
+	case .Pipe_No_Left:                return "Pipe_No_Left"
+	case .Pipe_Line_End:               return "Pipe_Line_End"
+	case .Pipe_Not_A_Call:             return "Pipe_Not_A_Call"
+	case .Lone_Bar:                    return "Lone_Bar"
+	case .Placeholder_Not_Whole:       return "Placeholder_Not_Whole"
+	case .Placeholder_Twice:           return "Placeholder_Twice"
+	case .Placeholder_Nested:          return "Placeholder_Nested"
+	case .Placeholder_Without_Pipe:    return "Placeholder_Without_Pipe"
+	case .Escape_Not_Valid:            return "Escape_Not_Valid"
+	case .Interpolation_Close_Missing: return "Interpolation_Close_Missing"
+	case .Pattern_Field_Missing:       return "Pattern_Field_Missing"
+	case .Pattern_Close_Missing:       return "Pattern_Close_Missing"
+	case .Pattern_Field_Twice:         return "Pattern_Field_Twice"
+	case .Pattern_Rest_Not_Last:       return "Pattern_Rest_Not_Last"
+	case .Pattern_At_Missing_Brace:    return "Pattern_At_Missing_Brace"
+	case .Literal_Path_Conflict:       return "Literal_Path_Conflict"
+	case .Comp_Bind_Missing:           return "Comp_Bind_Missing"
+	case .Comp_In_Missing:             return "Comp_In_Missing"
+	case .Comp_Colon_Missing:          return "Comp_Colon_Missing"
+	case .Comp_Equal_Missing:          return "Comp_Equal_Missing"
+	case .Match_Open_Missing:          return "Match_Open_Missing"
+	case .Match_Empty:                 return "Match_Empty"
+	case .Match_Arrow_Missing:         return "Match_Arrow_Missing"
+	case .Match_Close_Missing:         return "Match_Close_Missing"
+	case .Match_Pattern_Expected:      return "Match_Pattern_Expected"
+	case .Match_Duplicate_Bind:        return "Match_Duplicate_Bind"
+	case .Param_Kind_Unknown:          return "Param_Kind_Unknown"
+	case .Param_Unit_Not_Valid:        return "Param_Unit_Not_Valid"
+	}
+	return "?"
+}
+
+@(private = "file")
+condition_refusal_name :: proc(r: console_condition.Condition_Refusal) -> string {
+	switch r {
+	case .None:                  return "None"
+	case .No_Field:              return "No_Field"
+	case .No_Operator:           return "No_Operator"
+	case .Lone_Bang:             return "Lone_Bang"
+	case .Double_Equal:          return "Double_Equal"
+	case .No_Value:              return "No_Value"
+	case .Unknown_Field:         return "Unknown_Field"
+	case .Not_Comparable:        return "Not_Comparable"
+	case .No_Order:              return "No_Order"
+	case .Member_Is_A_Name:      return "Member_Is_A_Name"
+	case .Unknown_Member:        return "Unknown_Member"
+	case .Wrong_Kind:            return "Wrong_Kind"
+	case .Negative_For_Unsigned: return "Negative_For_Unsigned"
+	case .Out_Of_Field:          return "Out_Of_Field"
+	case .Too_Many:              return "Too_Many"
+	}
+	return "?"
+}
+
+@(private = "file")
+tree_form :: proc(arena: ^memory.Arena, tree: ^parser.Syntax_Tree, index: parser.Node_Index) -> string {
+	builder := strings.builder_make(arena)
+	node_form_write(&builder, tree, index)
+	return strings.builder_to_string(&builder)
+}
+
+@(private = "file")
+children_write :: proc(builder: ^strings.String_Builder, tree: ^parser.Syntax_Tree, children: []parser.Node_Index, separator: string) {
+	for child, i in children {
+		if i > 0 {
+			_ = strings.builder_append_string(builder, separator)
+		}
+		node_form_write(builder, tree, child)
+	}
+}
+
+@(private = "file")
+node_form_write :: proc(builder: ^strings.String_Builder, tree: ^parser.Syntax_Tree, index: parser.Node_Index) {
+	node := parser.node_at(tree, index)
+	if node == nil {
+		_ = strings.builder_append_string(builder, "?")
+		return
+	}
+	switch node.kind {
+	case .Integer, .Text, .Member, .Parameter, .Hash, .Boolean, .Placeholder, .Match_Pat_Wild, .Match_Pat_Bind:
+		_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+	case .Record_Comp:
+		_ = strings.builder_append_string(builder, "comp{")
+		children_write(builder, tree, parser.node_children(tree, index), "; ")
+		_ = strings.builder_append_string(builder, "}")
+	case .Match:
+		_ = strings.builder_append_string(builder, "match(")
+		children_write(builder, tree, parser.node_children(tree, index), "; ")
+		_ = strings.builder_append_string(builder, ")")
+	case .Match_Arm:
+		_ = strings.builder_append_string(builder, "arm(")
+		children_write(builder, tree, parser.node_children(tree, index), "; ")
+		_ = strings.builder_append_string(builder, ")")
+	case .Match_Pat_Field:
+		_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+		if sub := parser.node_child(tree, index); sub != parser.NO_NODE {
+			_ = strings.builder_append_string(builder, " = ")
+			node_form_write(builder, tree, sub)
+		}
+	case .Logical_Not:
+		_ = strings.builder_append_string(builder, "!(")
+		node_form_write(builder, tree, parser.node_child(tree, index))
+		_ = strings.builder_append_string(builder, ")")
+	case .Text_Interp:
+		_ = strings.builder_append_string(builder, "interp(")
+		children_write(builder, tree, parser.node_children(tree, index), "; ")
+		_ = strings.builder_append_string(builder, ")")
+	case .Pattern_Record:
+		_ = strings.builder_append_string(builder, "pat{")
+		children_write(builder, tree, parser.node_children(tree, index), ", ")
+		if (node.sub & parser.PAT_FLAG_REST) != 0 {
+			_ = strings.builder_append_string(builder, ", ...")
+		}
+		_ = strings.builder_append_string(builder, "}")
+	case .Pattern_Field:
+		_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+		if def := parser.node_child(tree, index); def != parser.NO_NODE {
+			_ = strings.builder_append_string(builder, " = ")
+			node_form_write(builder, tree, def)
+		}
+	case .If:
+		_ = strings.builder_append_string(builder, "if(")
+		children_write(builder, tree, parser.node_children(tree, index), "; ")
+		_ = strings.builder_append_string(builder, ")")
+	case .Field_Select:
+		node_form_write(builder, tree, parser.node_child(tree, index))
+		_ = strings.builder_append_byte(builder, '.')
+		_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+	case .Name:
+		if parser.node_binding(tree, index) != parser.NO_NODE {
+			_ = strings.builder_append_string(builder, "@")
+		}
+		_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+	case .Function:
+		_ = strings.builder_append_string(builder, "fn(")
+		_, arrow_end := parser.node_function_offsets(tree, index)
+		arrow_start := u32(max(arrow_end - 2, 0))
+		first := true
+		for child in parser.node_children(tree, index) {
+			child_node := parser.node_at(tree, child)
+			if child_node != nil && child_node.span_off > arrow_start {
+				_ = strings.builder_append_string(builder, " => ")
+			} else if !first {
+				_ = strings.builder_append_string(builder, ", ")
+			}
+			first = false
+			node_form_write(builder, tree, child)
+		}
+		_ = strings.builder_append_string(builder, ")")
+	case .List_Literal:
+		_ = strings.builder_append_string(builder, "[")
+		children_write(builder, tree, parser.node_children(tree, index), ", ")
+		_ = strings.builder_append_string(builder, "]")
+	case .Record_Literal:
+		_ = strings.builder_append_string(builder, "#{")
+		children_write(builder, tree, parser.node_children(tree, index), ", ")
+		_ = strings.builder_append_string(builder, "}")
+	case .Literal_Field, .Named_Argument, .Let_Binding:
+		_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+		_ = strings.builder_append_string(builder, " = ")
+		node_form_write(builder, tree, parser.node_child(tree, index))
+	case .Let:
+		_ = strings.builder_append_string(builder, "let(")
+		children_write(builder, tree, parser.node_children(tree, index), "; ")
+		_ = strings.builder_append_string(builder, ")")
+	case .Call:
+		if parser.node_binding(tree, index) != parser.NO_NODE {
+			_ = strings.builder_append_string(builder, "@")
+		}
+		_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+		_ = strings.builder_append_string(builder, "(")
+		children_write(builder, tree, parser.node_children(tree, index), ", ")
+		_ = strings.builder_append_string(builder, ")")
+	case .Negate:
+		_ = strings.builder_append_string(builder, "(-")
+		node_form_write(builder, tree, parser.node_child(tree, index))
+		_ = strings.builder_append_string(builder, ")")
+	case .Binary:
+		left, right := parser.node_binary_children(tree, index)
+		_ = strings.builder_append_string(builder, "(")
+		node_form_write(builder, tree, left)
+		_ = strings.builder_append_byte(builder, ' ')
+		_ = strings.builder_append_string(builder, parser.OPERATOR_TEXTS[parser.node_operator(tree, index)])
+		_ = strings.builder_append_byte(builder, ' ')
+		node_form_write(builder, tree, right)
+		_ = strings.builder_append_string(builder, ")")
+	case .Pipe:
+		left, right := parser.node_binary_children(tree, index)
+		_ = strings.builder_append_string(builder, "(")
+		node_form_write(builder, tree, left)
+		_ = strings.builder_append_string(builder, " |> ")
+		node_form_write(builder, tree, right)
+		_ = strings.builder_append_string(builder, ")")
+	case .Condition:
+		cond := parser.node_condition(tree, index)
+		if cond == nil {
+			_ = strings.builder_append_string(builder, "[?]")
+			return
+		}
+		if cond.refusal != .None {
+			_ = strings.builder_append_string(builder, "[!")
+			_ = strings.builder_append_string(builder, condition_refusal_name(cond.refusal))
+			_ = strings.builder_append_byte(builder, ']')
+			return
+		}
+		_ = strings.builder_append_byte(builder, '[')
+		_ = strings.builder_append_string(builder, cond.head.field)
+		_ = strings.builder_append_byte(builder, ' ')
+		_ = strings.builder_append_string(builder, console_condition.COMPARISON_TEXTS[cond.head.comparison])
+		_ = strings.builder_append_byte(builder, ' ')
+		node_form_write(builder, tree, parser.node_child(tree, index))
+		_ = strings.builder_append_string(builder, "]")
+	case .Fact_Name:
+		if parser.node_refusal(tree, index) == .Fact_Name_Missing {
+			_ = strings.builder_append_string(builder, "<!>")
+			return
+		}
+		_ = strings.builder_append_byte(builder, '<')
+		_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+		_ = strings.builder_append_byte(builder, '>')
+	case .Field_Names:
+		if parser.node_refusal(tree, index) == .Field_Name_Missing {
+			_ = strings.builder_append_byte(builder, '{')
+			_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+			_ = strings.builder_append_string(builder, "!}")
+			return
+		}
+		_ = strings.builder_append_byte(builder, '{')
+		_ = strings.builder_append_string(builder, parser.node_text(tree, index))
+		_ = strings.builder_append_byte(builder, '}')
+	case .Refused:
+		_ = strings.builder_append_byte(builder, '!')
+		_ = strings.builder_append_string(builder, refusal_name(parser.node_refusal(tree, index)))
+		before := parser.node_child(tree, index)
+		if before != parser.NO_NODE {
+			_ = strings.builder_append_string(builder, "(")
+			node_form_write(builder, tree, before)
+			_ = strings.builder_append_string(builder, ")")
+		}
+	}
+}
+
+ast_node_is_16_bytes_and_tree_has_no_inline_bloat :: proc(t: ^testing.T) {
+	testing.expect_value(t, size_of(parser.Ast_Node), 16)
+	testing.expect(t, size_of(parser.Syntax_Tree) <= 256)
+}
+
+parse_refusals_at_the_text_bounds :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	tree := parse_of(ctx, "")
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Line_Ends_Too_Soon)
+	testing.expect_value(t, tree.refusal.place, parser.Place{line = 1, column = 1, offset = 0})
+	testing.expect_value(t, tree.node_count, 1)
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "!Line_Ends_Too_Soon")
+
+	tree = parse_of(ctx, "   ")
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Line_Ends_Too_Soon)
+	testing.expect_value(t, tree.refusal.place.column, u32(4))
+
+	lengths := [2]int{parser.TEXT_BYTES_MOST + 1, parser.TEXT_BYTES_MOST * 4}
+	for length in lengths {
+		mark := memory.arena_mark(ctx.arena)
+		text := repeat_string(ctx.arena, "1", length)
+		tree = parse_of(ctx, text)
+		testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Text_Too_Long)
+		testing.expect_value(t, tree.refusal.value, u64(length))
+		testing.expect_value(t, tree.refusal.place, parser.Place{line = 1, column = parser.TEXT_BYTES_MOST + 1, offset = parser.TEXT_BYTES_MOST})
+		testing.expect_value(t, tree.node_count, 1)
+		testing.expect_value(t, tree.assigned_name, "")
+		memory.arena_reset(ctx.arena, mark)
+	}
+
+	longest := concat2(ctx.arena, "11", repeat_string(ctx.arena, "+1", (parser.TEXT_BYTES_MOST - 2) / 2))
+	testing.expect_value(t, len(longest), parser.TEXT_BYTES_MOST)
+	tree = parse_of(ctx, longest)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect_value(t, parser.node_at(tree, tree.root).kind, parser.Node_Kind.Binary)
+}
+
+parse_fills_the_node_memory_exactly :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	densest := repeat_string(ctx.arena, "1+", parser.TEXT_BYTES_MOST / 2)
+	testing.expect_value(t, len(densest), parser.TEXT_BYTES_MOST)
+	tree := parse_of(ctx, densest)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Line_Ends_Too_Soon)
+	testing.expect_value(t, tree.refusal.place.column, u32(parser.TEXT_BYTES_MOST + 1))
+	testing.expect_value(t, tree.node_count, parser.NODE_CAPACITY)
+
+	whole := concat2(ctx.arena, repeat_string(ctx.arena, "1+", parser.TEXT_BYTES_MOST / 2 - 1), "1")
+	tree = parse_of(ctx, whole)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect_value(t, tree.node_count, len(whole))
+}
+
+@(private = "file")
+nesting_text_of :: proc(arena: ^memory.Arena, opening, inner, closing: string, levels: int) -> string {
+	return concat3(arena, repeat_string(arena, opening, levels), inner, repeat_string(arena, closing, levels))
+}
+
+@(private = "file")
+nesting_deepest :: proc(t: ^testing.T, ctx: ^Parser_Ctx, opening, inner, closing: string) -> (levels: int) {
+	for levels = 1; levels <= parser.TEXT_BYTES_MOST; levels += 1 {
+		mark := memory.arena_mark(ctx.arena)
+		ref := parse_of(ctx, nesting_text_of(ctx.arena, opening, inner, closing, levels + 1)).refusal.refusal
+		memory.arena_reset(ctx.arena, mark)
+		if ref != .None {
+			break
+		}
+	}
+	mark := memory.arena_mark(ctx.arena)
+	more := nesting_text_of(ctx.arena, opening, inner, closing, levels + 1)
+	testing.expect(t, len(more) <= parser.TEXT_BYTES_MOST)
+	testing.expect_value(t, parse_of(ctx, more).refusal.refusal, parser.Refusal.Nesting_Too_Deep)
+	testing.expect_value(t, parse_of(ctx, nesting_text_of(ctx.arena, opening, inner, closing, levels)).refusal.refusal, parser.Refusal.None)
+	testing.expect(t, levels >= parser.LINE_PARSE_DEPTH_LIMIT / 2 - 1 && levels <= parser.LINE_PARSE_DEPTH_LIMIT)
+	memory.arena_reset(ctx.arena, mark)
+	return levels
+}
+
+parse_nesting_at_the_bound_of_the_depth :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	levels := nesting_deepest(t, ctx, "-", "1", "")
+	tree := parse_of(ctx, concat2(ctx.arena, repeat_string(ctx.arena, "-", levels), "1"))
+	depth := 0
+	for index := tree.root; parser.node_at(tree, index).kind == .Negate; index = parser.node_child(tree, index) {
+		depth += 1
+	}
+	testing.expect_value(t, depth, levels)
+	tree = parse_of(ctx, concat2(ctx.arena, repeat_string(ctx.arena, "-", parser.TEXT_BYTES_MOST), "1"))
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Text_Too_Long)
+
+	levels = nesting_deepest(t, ctx, "(", "1", ")")
+	tree = parse_of(ctx, nesting_text_of(ctx.arena, "(", "1", ")", levels))
+	testing.expect_value(t, tree.node_count, 1)
+
+	levels = nesting_deepest(t, ctx, "f(", "1", ")")
+	tree = parse_of(ctx, nesting_text_of(ctx.arena, "f(", "1", ")", levels))
+	testing.expect_value(t, tree.node_count, levels + 1)
+
+	open := concat2(ctx.arena, repeat_string(ctx.arena, "(", parser.TEXT_BYTES_MOST - 1), "1")
+	tree = parse_of(ctx, open)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Nesting_Too_Deep)
+	testing.expect(t, int(tree.refusal.place.column) <= parser.LINE_PARSE_DEPTH_LIMIT + 1)
+}
+
+parse_refusals_with_their_places :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text:    string,
+		refusal: parser.Refusal,
+		column:  u32,
+		form:    string,
+	}
+	cases := [?]Case {
+		{"f(", .Line_Ends_Too_Soon, 3, "f(!Line_Ends_Too_Soon)"},
+		{"f(1", .Comma_Or_Close_Missing, 4, "f(1, !Comma_Or_Close_Missing)"},
+		{"f(1,", .Line_Ends_Too_Soon, 5, "f(1, !Line_Ends_Too_Soon)"},
+		{"f(1,)", .Unexpected, 5, "f(1, !Unexpected)"},
+		{"f(,1)", .Unexpected, 3, "f(!Unexpected)"},
+		{"f(1 2)", .Comma_Or_Close_Missing, 5, "f(1, !Comma_Or_Close_Missing)"},
+		{"f(g(1), h(2) 3)", .Comma_Or_Close_Missing, 14, "f(g(1), h(2), !Comma_Or_Close_Missing)"},
+		{"f(1,1,1,1,1,1,1,1,1,1,1,1,1)", .Too_Many_Arguments, 27, "f(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, !Too_Many_Arguments)"},
+		{"#", .Unexpected, 1, "!Unexpected"},
+		{"1 # 2", .Unexpected, 3, "!Unexpected(1)"},
+		{"1 |", .Line_Ends_Too_Soon, 4, "(1 | !Line_Ends_Too_Soon)"},
+		{"|", .Lone_Bar, 1, "!Lone_Bar"},
+		{"| .read", .Lone_Bar, 1, "!Lone_Bar"},
+		{".read | | .write", .Lone_Bar, 9, "(.read | !Lone_Bar)"},
+		{".read | > .write", .Unexpected, 9, "(.read | !Unexpected)"},
+		{"1\n+ 2", .Unexpected, 2, "!Unexpected(1)"},
+		{"\xc3\xa9", .Unexpected, 1, "!Unexpected"},
+		{"= 3", .Unexpected, 1, "!Unexpected"},
+		{"1 2", .Unexpected, 3, "!Unexpected(1)"},
+		{"f(1) g", .Unexpected, 6, "!Unexpected(f(1))"},
+		{"-", .Line_Ends_Too_Soon, 2, "(-!Line_Ends_Too_Soon)"},
+		{"1 +", .Line_Ends_Too_Soon, 4, "(1 + !Line_Ends_Too_Soon)"},
+		{"2 * ", .Line_Ends_Too_Soon, 5, "(2 * !Line_Ends_Too_Soon)"},
+		{"x =", .Line_Ends_Too_Soon, 4, "!Line_Ends_Too_Soon"},
+		{"(1 + 2", .Close_Parenthesis_Missing, 7, "!Close_Parenthesis_Missing((1 + 2))"},
+		{"(", .Line_Ends_Too_Soon, 2, "!Line_Ends_Too_Soon"},
+		{")", .Unexpected, 1, "!Unexpected"},
+		{"\"abc", .Text_Without_End_Quote, 1, "!Text_Without_End_Quote"},
+		{"1 + \"abc", .Text_Without_End_Quote, 5, "(1 + !Text_Without_End_Quote)"},
+		{"9223372036854775808", .Number_Too_Large, 1, "!Number_Too_Large"},
+		{"1 - 99999999999999999999", .Number_Too_Large, 5, "(1 - !Number_Too_Large)"},
+		{"facts(t, 3)", .Fact_Name_Missing, 10, "facts(t, <!>)"},
+		{"facts(t, )", .Fact_Name_Missing, 10, "facts(t, <!>)"},
+		{"facts(t,", .Fact_Name_Missing, 9, "facts(t, <!>)"},
+		{"facts(t, a.B c)", .Comma_Or_Close_Missing, 14, "facts(t, <a.B>, !Comma_Or_Close_Missing)"},
+		{"columns(t,", .Field_Name_Missing, 11, "columns(t, {!})"},
+		{"columns(t, )", .Field_Name_Missing, 12, "columns(t, {!})"},
+		{"columns(t, a,)", .Field_Name_Missing, 14, "columns(t, {a,!})"},
+		{"columns(t, \"a b\")", .Field_Name_Missing, 12, "columns(t, {!})"},
+		{"columns(t, a b)", .Comma_Or_Close_Missing, 14, "columns(t, {a }, !Comma_Or_Close_Missing)"},
+		{"where(t, = 3)", .Condition_Head_Refused, 10, "where(t, [!No_Field])"},
+		{"where(t,", .Condition_Head_Refused, 9, "where(t, [!No_Field])"},
+		{"where(t, level)", .Condition_Head_Refused, 10, "where(t, [!No_Operator])"},
+		{"where(t, a == 1)", .Condition_Head_Refused, 10, "where(t, [!Double_Equal])"},
+		{"where(t, a ! 1)", .Condition_Head_Refused, 10, "where(t, [!Lone_Bang])"},
+		{"where(t, a <)", .Condition_Head_Refused, 10, "where(t, [!No_Value])"},
+		{"where(t, a < ", .Condition_Head_Refused, 10, "where(t, [!No_Value])"},
+		{"where(t, a = 1", .Comma_Or_Close_Missing, 15, "where(t, [a = 1], !Comma_Or_Close_Missing)"},
+		{"where(t, a = (1", .Close_Parenthesis_Missing, 16, "where(t, [a = !Close_Parenthesis_Missing(1)])"},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == item.refusal && tree.refusal.place.line == 1 && tree.refusal.place.column == item.column && form == item.form)
+		testing.expect(t, tree.refusal.place == parser.place_of_offset(item.text, int(tree.refusal.place.offset)))
+		memory.arena_reset(ctx.arena, mark)
+	}
+}
+
+parse_refusal_values :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	tree := parse_of(ctx, "where(t, a == 1)")
+	testing.expect_value(t, tree.refusal.value, u64(console_condition.Condition_Refusal.Double_Equal))
+	tree = parse_of(ctx, "where(t, level)")
+	testing.expect_value(t, tree.refusal.value, u64(console_condition.Condition_Refusal.No_Operator))
+	tree = parse_of(ctx, "1 + 2")
+	testing.expect_value(t, tree.refusal, parser.Refusal_Record{})
+}
+
+parse_reads_the_form_of_the_lookup :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	tree := parse_with(ctx, "where(t, level = 1)", {})
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "where(t, level = 1)")
+	testing.expect_value(t, parser.node_at(tree, parser.node_children(tree, tree.root)[1]).kind, parser.Node_Kind.Named_Argument)
+	tree = parse_of(ctx, "where(t, level = 1)")
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "where(t, [level = 1])")
+	tree = parse_with(ctx, "facts(t, a.B)", {})
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "facts(t, a.B)")
+	testing.expect_value(t, parser.node_at(tree, parser.node_children(tree, tree.root)[1]).kind, parser.Node_Kind.Name)
+}
+
+place_of_each_offset :: proc(t: ^testing.T) {
+	text := "a\nbc"
+	testing.expect_value(t, parser.place_of_offset(text, -1), parser.Place{line = 1, column = 1, offset = 0})
+	testing.expect_value(t, parser.place_of_offset(text, 0), parser.Place{line = 1, column = 1, offset = 0})
+	testing.expect_value(t, parser.place_of_offset(text, 1), parser.Place{line = 1, column = 2, offset = 1})
+	testing.expect_value(t, parser.place_of_offset(text, 2), parser.Place{line = 2, column = 1, offset = 2})
+	testing.expect_value(t, parser.place_of_offset(text, 4), parser.Place{line = 2, column = 3, offset = 4})
+	testing.expect_value(t, parser.place_of_offset(text, 5), parser.Place{line = 2, column = 3, offset = 4})
+	testing.expect_value(t, parser.place_of_offset("", 0), parser.Place{line = 1, column = 1, offset = 0})
+}
+
+node_indexes_out_of_the_tree :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	tree := parse_of(ctx, "f(1)")
+	testing.expect(t, parser.node_at(tree, parser.NO_NODE) == nil)
+	testing.expect(t, parser.node_at(tree, parser.Node_Index(tree.node_count)) == nil)
+	testing.expect(t, parser.node_at(tree, parser.Node_Index(max(i32))) == nil)
+	testing.expect(t, parser.node_at(tree, parser.Node_Index(min(i32))) == nil)
+	testing.expect_value(t, parser.node_text(tree, parser.NO_NODE), "")
+	testing.expect(t, parser.node_at(tree, parser.Node_Index(tree.node_count - 1)) != nil)
+}
+
+parse_trees_of_each_form :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text: string,
+		form: string,
+	}
+	cases := [?]Case {
+		{"42", "42"},
+		{"0", "0"},
+		{"9223372036854775807", "9223372036854775807"},
+		{"\"a b\"", "\"a b\""},
+		{"\"\"", "\"\""},
+		{"x", "x"},
+		{"monitor.count", "monitor.count"},
+		{"r.value", "r.value"},
+		{"f()", "f()"},
+		{"f( )", "f()"},
+		{"f(1, \"x\", y)", "f(1, \"x\", y)"},
+		{"f(g(1), h(k(2)))", "f(g(1), h(k(2)))"},
+		{"monitor.count(\"notes\")", "monitor.count(\"notes\")"},
+		{"f(1,1,1,1,1,1,1,1,1,1,1,1)", "f(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)"},
+		{"1 + 2 * 3", "(1 + (2 * 3))"},
+		{"1 - 2 - 3", "((1 - 2) - 3)"},
+		{"(1 + 2) * 3", "((1 + 2) * 3)"},
+		{"7 % 4 / 2", "((7 % 4) / 2)"},
+		{"-x", "(-x)"},
+		{"--1", "(-(-1))"},
+		{"2 * -3", "(2 * (-3))"},
+		{"\"a\" + \"b\"", "(\"a\" + \"b\")"},
+		{"rows(t) - rows(u)", "(rows(t) - rows(u))"},
+		{"where(t, level = Warning)", "where(t, [level = Warning])"},
+		{"where(t, block >= 12 + 1)", "where(t, [block >= (12 + 1)])"},
+		{"where(t, name != \"x\")", "where(t, [name != \"x\"])"},
+		{"where(t, key > -1)", "where(t, [key > (-1)])"},
+		{"where(t, a < b)", "where(t, [a < b])"},
+		{"facts(log.records(), storage.Bad_Block)", "facts(log.records(), <storage.Bad_Block>)"},
+		{"columns(where(t, a = 1), x, y)", "columns(where(t, [a = 1]), {x, y})"},
+		{"join(columns(a(), h), columns(b(), h, n), \"h\")", "join(columns(a(), {h}), columns(b(), {h, n}), \"h\")"},
+		{"columns(t,name,slot)", "columns(t, {name,slot})"},
+		{"columns(t, name , slot )", "columns(t, {name , slot })"},
+		{".french", ".french"},
+		{"settings.set(keyboard_layout = .french)", "settings.set(keyboard_layout = .french)"},
+		{"f(.a_1, b = .c)", "f(.a_1, b = .c)"},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == .None && form == item.form && tree.assigned_name == "")
+		memory.arena_reset(ctx.arena, mark)
+	}
+	tree := parse_of(ctx, "9223372036854775807")
+	testing.expect_value(t, parser.node_integer(tree, tree.root), max(i64))
+}
+
+parse_assignments :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	tree := parse_of(ctx, "t = rows(x)")
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect_value(t, tree.assigned_name, "t")
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "rows(x)")
+	testing.expect_value(t, parser.node_place(tree, tree.root), parser.Place{line = 1, column = 5, offset = 4})
+
+	tree = parse_of(ctx, "x")
+	testing.expect_value(t, tree.assigned_name, "")
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "x")
+	tree = parse_of(ctx, "a.b = 1")
+	testing.expect_value(t, tree.assigned_name, "a.b")
+}
+
+parse_thin_arrow :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text:    string,
+		refusal: parser.Refusal,
+		column:  u32,
+	}
+	cases := [?]Case {
+		{"->", .Unexpected, 2},
+		{"f(->)", .Unexpected, 4},
+		{"n -> n * n", .Thin_Arrow, 3},
+		{"map(x, n -> n * n)", .Thin_Arrow, 10},
+		{"map(x, n->n*n)", .Thin_Arrow, 9},
+		{"map(x, (n) -> n * n)", .Thin_Arrow, 12},
+		{"[1, n -> n]", .Thin_Arrow, 7},
+		{"{a = n -> n}", .Thin_Arrow, 8},
+		{"let f = n -> n in f(1)", .Thin_Arrow, 11},
+		{"x = n -> n", .Thin_Arrow, 7},
+		{"g() + (n -> n)", .Thin_Arrow, 10},
+		{"let x = n -> n", .Thin_Arrow, 11},
+		{"map(x, n => n)", .Comma_Or_Close_Missing, 10},
+		{"map(x, (n) => n * n)", .None, 0},
+	}
+	for item in cases {
+		tree := parse_of(ctx, item.text)
+		testing.expect(t, tree.refusal.refusal == item.refusal && (item.refusal == .None || tree.refusal.place.column == item.column))
+	}
+}
+
+parse_let_assignments :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text:     string,
+		assigned: string,
+		refusal:  parser.Refusal,
+		column:   u32,
+		form:     string,
+	}
+	cases := [?]Case {
+		{"let", "", .Let_Name_Missing, 4, "let(!Let_Name_Missing)"},
+		{"let = 1", "", .Word_As_Name, 1, "!Word_As_Name"},
+		{"let in = 1", "", .Word_As_Name, 5, "let(!Word_As_Name)"},
+		{"let _ = 1", "", .Word_As_Name, 5, "let(!Word_As_Name)"},
+		{"let x == 1", "", .Let_Equal_Missing, 7, "let(!Let_Equal_Missing)"},
+		{"let x =", "", .Line_Ends_Too_Soon, 8, "let(x = !Line_Ends_Too_Soon)"},
+		{"let x = [1, 2", "", .List_Close_Missing, 14, ""},
+		{"let a = 1, b = 2", "", .Let_In_Missing, 17, "let(a = 1; b = 2; !Let_In_Missing)"},
+		{"let a = 1 a", "", .Let_In_Missing, 11, "let(a = 1; !Let_In_Missing)"},
+		{"let a = 1 in a", "", .None, 0, "let(a = 1; @a)"},
+		{"letter = 1", "letter", .None, 0, "1"},
+		{"let a = 1", "a", .None, 0, "1"},
+		{"let  x   =  2 * 3 ", "x", .None, 0, "(2 * 3)"},
+		{"let x = [1, 2, 3]", "x", .None, 0, ""},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == item.refusal && tree.assigned_name == item.assigned)
+		if item.refusal != .None {
+			testing.expect_value(t, tree.refusal.place.column, item.column)
+		}
+		if item.form != "" {
+			testing.expect_value(t, form, item.form)
+		}
+		memory.arena_reset(ctx.arena, mark)
+	}
+	tree := parse_of(ctx, "let x = [1, 2, 3]")
+	testing.expect_value(t, parser.node_at(tree, tree.root).kind, parser.Node_Kind.List_Literal)
+	testing.expect_value(t, parser.node_place(tree, tree.root), parser.Place{line = 1, column = 9, offset = 8})
+}
+
+parse_places_and_conditions :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	tree := parse_of(ctx, "f(1,  x)")
+	testing.expect_value(t, parser.node_place(tree, tree.root), parser.Place{line = 1, column = 1, offset = 0})
+	testing.expect_value(t, parser.node_text(tree, tree.root), "f")
+	args := parser.node_children(tree, tree.root)
+	testing.expect_value(t, len(args), 2)
+	testing.expect_value(t, parser.node_place(tree, args[0]).column, u32(3))
+	testing.expect_value(t, parser.node_place(tree, args[1]).column, u32(7))
+
+	Case :: struct {
+		text:         string,
+		member_alone: bool,
+	}
+	cases := [?]Case {
+		{"where(t, level = Warning)", true},
+		{"where(t, level = Warning )", true},
+		{"where(t, level = Warning, 1)", true},
+		{"where(t, level = Warning + 1)", false},
+		{"where(t, level = Warning(1))", false},
+		{"where(t, level = \"Warning\")", true},
+	}
+	for item in cases {
+		tree = parse_of(ctx, item.text)
+		cond_idx := parser.node_children(tree, tree.root)[1]
+		condition := parser.node_at(tree, cond_idx)
+		extra := parser.node_condition(tree, cond_idx)
+		testing.expect(t, condition != nil && condition.kind == .Condition && extra != nil && extra.member_alone == item.member_alone)
+		if extra != nil {
+			testing.expect_value(t, extra.head.field, "level")
+			testing.expect_value(t, extra.head.comparison, console_condition.Comparison.Equal)
+			testing.expect_value(t, parser.node_place(tree, cond_idx).column, u32(10))
+			testing.expect_value(t, parser.node_text(tree, cond_idx), "level =")
+		}
+	}
+}
+
+// Native |> parsing (no text-level pipe_nested_form) preserving Form_Lookup
+// parameter offsets, placeholder validation, and exact source byte offsets.
+parse_native_pipe_and_placeholders :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text: string,
+		form: string,
+	}
+	cases := [?]Case {
+		{"processes() |> where(name = \"server\")", "(processes() |> where([name = \"server\"]))"},
+		{"processes() |> where(_, name = \"server\")", "(processes() |> where(_, [name = \"server\"]))"},
+		{"processes() |> columns(name, slot)", "(processes() |> columns({name, slot}))"},
+		{"log.records() |> facts(storage.Bad_Block) |> where(block = 12)", "((log.records() |> facts(<storage.Bad_Block>)) |> where([block = 12]))"},
+		{"x |> h |> g(1) |> f", "(((x |> h()) |> g(1)) |> f())"},
+		{"1 + 2 |> text", "((1 + 2) |> text())"},
+		{"r with {a = 1} |> f", "((r with #{a = 1}) |> f())"},
+		{"x |> f(b, _)", "(x |> f(b, _))"},
+		{"x |> f(n = _)", "(x |> f(n = _))"},
+		{"x |> f(_, y) |> g(1, _)", "((x |> f(_, y)) |> g(1, _))"},
+		{"f(x |> g(_), y)", "f((x |> g(_)), y)"},
+		{"f(n = x |> g)", "f(n = (x |> g()))"},
+		{"{a = x |> g, b = 2}", "#{a = (x |> g()), b = 2}"},
+		{"let a = x |> g in a |> h", "let(a = (x |> g()); (@a |> h()))"},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == .None && form == item.form)
+		memory.arena_reset(ctx.arena, mark)
+	}
+
+	// Assignment with native pipe preserves exact offset of RHS.
+	tree := parse_of(ctx, "t = processes() |> rows")
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect_value(t, tree.assigned_name, "t")
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "(processes() |> rows())")
+	_, rhs := parser.node_binary_children(tree, tree.root)
+	testing.expect_value(t, parser.node_place(tree, rhs).offset, u32(19))
+
+	// Refusals for malformed |> and _ placement.
+	Refusal_Case :: struct {
+		text:    string,
+		refusal: parser.Refusal,
+	}
+	refusals := [?]Refusal_Case {
+		{"|> f", .Pipe_No_Left},
+		{"a |>", .Pipe_Line_End},
+		{"a |> 12", .Pipe_Not_A_Call},
+		{"a |> \"x\"", .Pipe_Not_A_Call},
+		{"a |> (f)", .Pipe_Not_A_Call},
+		{"a |> |> f", .Pipe_Not_A_Call},
+		{"a |> f | g", .Unexpected},
+		{"a |> f || g", .Unexpected},
+		// A pattern of a match is no flag set.
+		{"match x { .read | .write => 1, _ => 2 }", .Match_Arrow_Missing},
+		{"a |> f(_ + 1)", .Placeholder_Not_Whole},
+		{"a |> f((_))", .Placeholder_Not_Whole},
+		{"a |> f({ x = _ })", .Placeholder_Not_Whole},
+		{"a |> f([_])", .Placeholder_Not_Whole},
+		{"a |> f(_, _)", .Placeholder_Twice},
+		{"a |> f(g(_))", .Placeholder_Nested},
+		{"f(_)", .Placeholder_Without_Pipe},
+		{"a |> f(1,2,3,4,5,6,7,8,9,10,11,12)", .Too_Many_Arguments},
+	}
+	for item in refusals {
+		rt := parse_of(ctx, item.text)
+		testing.expect_value(t, rt.refusal.refusal, item.refusal)
+	}
+}
+
+// A flag set binds before any other binary operator, and "|>" and "||"
+// keep their meaning, also with no space around them.
+parse_flag_sets :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text: string,
+		form: string,
+	}
+	cases := [?]Case {
+		{".read | .write", "(.read | .write)"},
+		{".read|.write", "(.read | .write)"},
+		{".read | .write | .run", "((.read | .write) | .run)"},
+		{"a | b * c", "((a | b) * c)"},
+		{"a * b | c", "(a * (b | c))"},
+		{"a | b + c", "((a | b) + c)"},
+		{"a | b = c | d", "((a | b) = (c | d))"},
+		{"a || b", "(a || b)"},
+		{"a||b", "(a || b)"},
+		{"a | b || c", "((a | b) || c)"},
+		{"a|>f", "(a |> f())"},
+		{"a | b |> f", "((a | b) |> f())"},
+		{"store(\"kiln\", .Read | .Write)", "store(\"kiln\", (.Read | .Write))"},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == .None && form == item.form)
+		memory.arena_reset(ctx.arena, mark)
+	}
+}
+
+parse_refusals_of_the_forms :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text:    string,
+		refusal: parser.Refusal,
+		column:  u32,
+		form:    string,
+	}
+	cases := [?]Case {
+		{"{", .Literal_Name_Missing, 2, "#{!Literal_Name_Missing}"},
+		{"{= 1}", .Literal_Name_Missing, 2, "#{!Literal_Name_Missing}"},
+		{"{1}", .Literal_Name_Missing, 2, "#{!Literal_Name_Missing}"},
+		{"{a = 1,}", .Literal_Name_Missing, 8, "#{a = 1, !Literal_Name_Missing}"},
+		{"{a.b}", .Literal_Equal_Missing, 5, "#{!Literal_Equal_Missing}"},
+		{"{a 1}", .Literal_Equal_Missing, 4, "#{!Literal_Equal_Missing}"},
+		{"{a == 1}", .Literal_Equal_Missing, 4, "#{!Literal_Equal_Missing}"},
+		{"{a = 1", .Literal_Close_Missing, 7, "#{a = 1, !Literal_Close_Missing}"},
+		{"{a = 1 b = 2}", .Literal_Close_Missing, 8, "#{a = 1, !Literal_Close_Missing}"},
+		{"{a = }", .Unexpected, 6, "#{a = !Unexpected}"},
+		{"{a = 1, a = 2}", .Literal_Field_Twice, 9, "#{a = 1, !Literal_Field_Twice}"},
+		{"{_ = 1}", .Word_As_Name, 2, "#{!Word_As_Name}"},
+		{"{in = 1}", .Word_As_Name, 2, "#{!Word_As_Name}"},
+		{"f(a = 1, 2)", .Positional_After_Named, 10, "f(a = 1, !Positional_After_Named)"},
+		{"f(a = 1, a = 2)", .Named_Argument_Twice, 10, "f(a = 1, !Named_Argument_Twice)"},
+		{"f(_ = 1)", .Word_As_Name, 3, "f(!Word_As_Name)"},
+		{"f(with = 1)", .Word_As_Name, 3, "f(!Word_As_Name)"},
+		{"f(a == 1)", .Comma_Or_Close_Missing, 5, "f(a, !Comma_Or_Close_Missing)"},
+		{"f(a = )", .Unexpected, 7, "f(a = !Unexpected)"},
+		{"f(a = .)", .Unexpected, 7, "f(a = !Unexpected)"},
+		{"f(.1)", .Unexpected, 3, "f(!Unexpected)"},
+		{"f(. a)", .Unexpected, 3, "f(!Unexpected)"},
+		{".", .Unexpected, 1, "!Unexpected"},
+		{"f(.a.b)", .Comma_Or_Close_Missing, 5, "f(.a, !Comma_Or_Close_Missing)"},
+		{"f(a = .french", .Comma_Or_Close_Missing, 14, "f(a = .french, !Comma_Or_Close_Missing)"},
+		{"let", .Let_Name_Missing, 4, "let(!Let_Name_Missing)"},
+		{"let 1 = 2 in 3", .Let_Name_Missing, 5, "let(!Let_Name_Missing)"},
+		{"let a", .Let_Equal_Missing, 6, "let(!Let_Equal_Missing)"},
+		{"let a = 1, b = 2", .Let_In_Missing, 17, "let(a = 1; b = 2; !Let_In_Missing)"},
+		{"let a = 1 a", .Let_In_Missing, 11, "let(a = 1; !Let_In_Missing)"},
+		{"let a = 1, a = 2 in a", .Let_Name_Twice, 12, "let(a = 1; !Let_Name_Twice)"},
+		{"let in = 1 in 2", .Word_As_Name, 5, "let(!Word_As_Name)"},
+		{"let a = 1 in", .Line_Ends_Too_Soon, 13, "let(a = 1; !Line_Ends_Too_Soon)"},
+		{"r with", .Line_Ends_Too_Soon, 7, "(r with !Line_Ends_Too_Soon)"},
+		{"with r", .Word_As_Name, 1, "!Word_As_Name"},
+		{"_", .Word_As_Name, 1, "!Word_As_Name"},
+		{"in", .Word_As_Name, 1, "!Word_As_Name"},
+		{"1 + _", .Word_As_Name, 5, "(1 + !Word_As_Name)"},
+		{"_ = 1", .Word_As_Name, 1, "!Word_As_Name"},
+		{"let = 1", .Word_As_Name, 1, "!Word_As_Name"},
+		{"with = 1", .Word_As_Name, 1, "!Word_As_Name"},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == item.refusal && tree.refusal.place.column == item.column && form == item.form)
+		testing.expect(t, tree.refusal.place == parser.place_of_offset(item.text, int(tree.refusal.place.offset)))
+		memory.arena_reset(ctx.arena, mark)
+	}
+	tree := parse_of(ctx, "{a = 1, a = 2}")
+	testing.expect_value(t, parser.node_text(tree, parser.node_children(tree, tree.root)[1]), "a")
+	tree = parse_of(ctx, "let _ = 1 in 2")
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Word_As_Name)
+	testing.expect_value(t, parser.node_text(tree, parser.node_children(tree, tree.root)[0]), "_")
+}
+
+parse_literal_edges :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	tree := parse_of(ctx, "{}")
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "#{}")
+	testing.expect_value(t, len(parser.node_children(tree, tree.root)), 0)
+	tree = parse_of(ctx, "{ }")
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "#{}")
+
+	builder := strings.builder_make(ctx.arena)
+	_ = strings.builder_append_string(&builder, "{")
+	most := min((parser.TEXT_BYTES_MOST - 2) / 6, 26 * 26)
+	for field in 0 ..< most {
+		if field > 0 {
+			_ = strings.builder_append_string(&builder, ",")
+		}
+		_ = strings.builder_append_byte(&builder, 'x')
+		_ = strings.builder_append_byte(&builder, u8('a' + field / 26))
+		_ = strings.builder_append_byte(&builder, u8('a' + field % 26))
+		_ = strings.builder_append_string(&builder, "=1")
+	}
+	_ = strings.builder_append_string(&builder, "}")
+	widest := strings.builder_to_string(&builder)
+	testing.expect(t, len(widest) <= parser.TEXT_BYTES_MOST)
+	tree = parse_of(ctx, widest)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect_value(t, len(parser.node_children(tree, tree.root)), most)
+
+	levels := nesting_deepest(t, ctx, "{a=", "1", "}")
+	deepest := nesting_text_of(ctx.arena, "{a=", "1", "}", levels)
+	tree = parse_of(ctx, deepest)
+	depth := 0
+	for index := tree.root; parser.node_at(tree, index).kind == .Record_Literal; {
+		depth += 1
+		index = parser.node_child(tree, parser.node_children(tree, index)[0])
+	}
+	testing.expect_value(t, depth, levels)
+
+	// Duplicate detection past DUP_HASH_THRESHOLD (16) using String_Interner.
+	storage := make_decl_storage(ctx.arena, 512)
+	db := strings.builder_make(ctx.arena)
+	_ = strings.builder_append_string(&db, "{\n")
+	for i in 0 ..< 40 {
+		args := [2]format.Value{format.value(i), format.value(i)}
+		_ = format.write_template(&db, "  f_{0:02d} = {1},\n", args[:])
+	}
+	_ = strings.builder_append_string(&db, "  f_05 = 999,\n}\n")
+	dup_tree, dup_ok := memory.arena_allocate(ctx.arena, parser.Syntax_Tree)
+	assert(dup_ok)
+	parser.parse_declaration(strings.builder_to_string(&db), storage, dup_tree)
+	testing.expect_value(t, dup_tree.refusal.refusal, parser.Refusal.Literal_Field_Twice)
+}
+
+parse_trees_of_the_forms :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text: string,
+		form: string,
+	}
+	cases := [?]Case {
+		{"{a = 1}", "#{a = 1}"},
+		{"{ a = 1 , b = 2 }", "#{a = 1, b = 2}"},
+		{"{a = 1, b = \"x\", c = f(2)}", "#{a = 1, b = \"x\", c = f(2)}"},
+		{"{a = {b = 1}}", "#{a = #{b = 1}}"},
+		{"f({x = 1}, 2)", "f(#{x = 1}, 2)"},
+		{"f(x, by = 2)", "f(x, by = 2)"},
+		{"f(a = 1, b = {c = 2})", "f(a = 1, b = #{c = 2})"},
+		{"sum_values(x_y)", "sum_values(x_y)"},
+		{"r with {width = 10}", "(r with #{width = 10})"},
+		{"r with {a = 1} with {b = 2}", "((r with #{a = 1}) with #{b = 2})"},
+		{"r with s + t", "(r with (s + t))"},
+		{"withdraw(x)", "withdraw(x)"},
+		{"let a = 1 in a + 1", "let(a = 1; (@a + 1))"},
+		{"let a = 1, b = a + 1 in {x = a, y = b}", "let(a = 1; b = (@a + 1); #{x = @a, y = @b})"},
+		{"let a = b, b = 1 in a", "let(a = @b; b = 1; @a)"},
+		{"let s = {x = 1} in s.x", "let(s = #{x = 1}; @s.x)"},
+		{"f(let a = 1 in a, 2)", "f(let(a = 1; @a), 2)"},
+		{"let a = 1 in f(a = a)", "let(a = 1; f(a = @a))"},
+		{"let a = 1 in b", "let(a = 1; b)"},
+		{"let a = a in a", "let(a = @a; @a)"},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == .None && form == item.form)
+		memory.arena_reset(ctx.arena, mark)
+	}
+
+	tree := parse_of(ctx, "let a = 1 in let a = 2 in a")
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "let(a = 1; let(a = 2; @a))")
+	inner := parser.node_children(tree, tree.root)[1]
+	inner_children := parser.node_children(tree, inner)
+	inner_binding := inner_children[0]
+	body := inner_children[1]
+	testing.expect_value(t, parser.node_binding(tree, body), inner_binding)
+
+	tree = parse_of(ctx, "x = let a = 1 in a")
+	testing.expect_value(t, tree.assigned_name, "x")
+	testing.expect_value(t, parser.node_at(tree, tree.root).kind, parser.Node_Kind.Let)
+	testing.expect_value(t, parser.node_place(tree, tree.root).column, u32(5))
+	tree = parse_of(ctx, "{width = 1}")
+	field := parser.node_children(tree, tree.root)[0]
+	testing.expect_value(t, parser.node_place(tree, field).column, u32(2))
+	testing.expect_value(t, parser.node_place(tree, parser.node_child(tree, field)).column, u32(10))
+}
+
+a_name_of_a_module_file_adds_nothing_to_a_line :: proc(t: ^testing.T) {
+	injected := [?]string {
+		"a=shutdown(),b", "a, b", "b)", "f(", "x = .y", "a\"", "\"", "a b", " a", "a ", "a.b", ".a", "a-b", "a+b",
+		"a{", "a}", "a:b", "a|>b", "a<b", "a!", "1a", "9", "", "_", "let", "in", "with", "é", "a\x00", "a\n",
+		"a[", "a]", "a=>b", "(a)=>b",
+	}
+	for name in injected {
+		testing.expect(t, !parser.name_valid(name))
+	}
+	valid := [?]string{"a", "set", "keyboard_layout", "_hidden", "value_9", "A1", "letter", "inner", "within"}
+	for name in valid {
+		testing.expect(t, parser.name_valid(name))
+	}
+}
+
+parse_refusals_of_functions_and_lists :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text:    string,
+		refusal: parser.Refusal,
+		column:  u32,
+		form:    string,
+	}
+	cases := [?]Case {
+		{"(1) => 2", .Parameter_Name_Missing, 2, "fn(!Parameter_Name_Missing)"},
+		{"(x,) => 1", .Parameter_Name_Missing, 4, "fn(x, !Parameter_Name_Missing)"},
+		{"(, x) => 1", .Parameter_Name_Missing, 2, "fn(!Parameter_Name_Missing)"},
+		{"(a.b) => 1", .Parameter_Name_Missing, 2, "fn(!Parameter_Name_Missing)"},
+		{"(\"x\") => 1", .Parameter_Name_Missing, 2, "fn(!Parameter_Name_Missing)"},
+		{"(let) => 1", .Word_As_Name, 2, "fn(!Word_As_Name)"},
+		{"(_) => 1", .Word_As_Name, 2, "fn(!Word_As_Name)"},
+		{"(x, with) => 1", .Word_As_Name, 5, "fn(x, !Word_As_Name)"},
+		{"(x, x) => 1", .Parameter_Twice, 5, "fn(x, !Parameter_Twice)"},
+		{"(x, y, x) => 1", .Parameter_Twice, 8, "fn(x, y, !Parameter_Twice)"},
+		{"(x y) => 1", .Comma_Or_Close_Missing, 4, "fn(x, !Comma_Or_Close_Missing)"},
+		{"(a,b,c,d,e,f,g,h,i,j,k,l,m) => 1", .Too_Many_Parameters, 26, "fn(a, b, c, d, e, f, g, h, i, j, k, l, !Too_Many_Parameters)"},
+		{"(x) =>", .Line_Ends_Too_Soon, 7, "fn(x => !Line_Ends_Too_Soon)"},
+		{"() =>", .Line_Ends_Too_Soon, 6, "fn( => !Line_Ends_Too_Soon)"},
+		{"(x) => 1 +", .Line_Ends_Too_Soon, 11, "fn(x => (1 + !Line_Ends_Too_Soon))"},
+		{"(x) => 1 => 2", .Unexpected, 10, "!Unexpected(fn(x => 1))"},
+		{"x => 1", .Unexpected, 3, "!Unexpected(x)"},
+		{"x=>1", .Unexpected, 2, "!Unexpected(x)"},
+		{"f(a => 1)", .Comma_Or_Close_Missing, 5, "f(a, !Comma_Or_Close_Missing)"},
+		{"[", .Line_Ends_Too_Soon, 2, "[!Line_Ends_Too_Soon]"},
+		{"[1, 2", .List_Close_Missing, 6, "[1, 2, !List_Close_Missing]"},
+		{"[1 2]", .List_Close_Missing, 4, "[1, !List_Close_Missing]"},
+		{"[1,]", .Unexpected, 4, "[1, !Unexpected]"},
+		{"[,1]", .Unexpected, 2, "[!Unexpected]"},
+		{"]", .Unexpected, 1, "!Unexpected"},
+		{"[1})", .List_Close_Missing, 3, "[1, !List_Close_Missing]"},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == item.refusal && tree.refusal.place.column == item.column && form == item.form)
+		testing.expect(t, tree.refusal.place == parser.place_of_offset(item.text, int(tree.refusal.place.offset)))
+		memory.arena_reset(ctx.arena, mark)
+	}
+	tree := parse_of(ctx, "(x, x) => 1")
+	refused := parser.node_children(tree, tree.root)[1]
+	testing.expect_value(t, parser.node_text(tree, refused), "x")
+}
+
+parse_trees_of_functions_and_lists :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text: string,
+		form: string,
+	}
+	cases := [?]Case {
+		{"(x) => x + 1", "fn(x => (@x + 1))"},
+		{"() => 1", "fn( => 1)"},
+		{"( ) => 1", "fn( => 1)"},
+		{"(x, y) => f(x, y)", "fn(x, y => f(@x, @y))"},
+		{"(x) => x.a", "fn(x => @x.a)"},
+		{"(x) => y", "fn(x => y)"},
+		{"(x) => x with {a = 1}", "fn(x => (@x with #{a = 1}))"},
+		{"(x) => (y) => x + y", "fn(x => fn(y => (@x + @y)))"},
+		{"(x) => let y = x in y", "fn(x => let(y = @x; @y))"},
+		{"(g, x) => g(x)", "fn(g, x => @g(@x))"},
+		{"let f = (n) => f(n) in f(3)", "let(f = fn(n => @f(@n)); @f(3))"},
+		{"let f = (x) => x in map([1], f)", "let(f = fn(x => @x); map([1], @f))"},
+		{"map([1, 2], (x) => x * 2)", "map([1, 2], fn(x => (@x * 2)))"},
+		{"f((x) => x, 1)", "f(fn(x => @x), 1)"},
+		{"[1, (x) => x, [2]]", "[1, fn(x => @x), [2]]"},
+		{"[]", "[]"},
+		{"[ ]", "[]"},
+		{"[[], [[]]]", "[[], [[]]]"},
+		{"[1 + 2, \"a\", {b = 3}]", "[(1 + 2), \"a\", #{b = 3}]"},
+		{"(1)", "1"},
+		{"(a) + 1", "(a + 1)"},
+		{"(x)", "x"},
+		{"f(x) + 1", "(f(x) + 1)"},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == .None && form == item.form)
+		memory.arena_reset(ctx.arena, mark)
+	}
+
+	tree := parse_of(ctx, "(x) => (x) => x")
+	testing.expect_value(t, tree_form(ctx.arena, tree, tree.root), "fn(x => fn(x => @x))")
+	inner := parser.node_children(tree, tree.root)[1]
+	inner_c := parser.node_children(tree, inner)
+	testing.expect_value(t, parser.node_binding(tree, inner_c[1]), inner_c[0])
+
+	tree = parse_of(ctx, "let x = 1 in (x) => x")
+	function := parser.node_children(tree, tree.root)[1]
+	fn_c := parser.node_children(tree, function)
+	testing.expect_value(t, parser.node_binding(tree, fn_c[1]), fn_c[0])
+
+	tree = parse_of(ctx, "(x) => (y) => x")
+	outer := tree.root
+	testing.expect_value(t, parser.node_function(tree, outer), parser.NO_NODE)
+	outer_c := parser.node_children(tree, outer)
+	testing.expect_value(t, parser.node_function(tree, outer_c[0]), outer)
+	inner = outer_c[1]
+	testing.expect_value(t, parser.node_function(tree, inner), outer)
+	inner_c = parser.node_children(tree, inner)
+	testing.expect_value(t, parser.node_function(tree, inner_c[0]), inner)
+	testing.expect_value(t, parser.node_function(tree, inner_c[1]), inner)
+
+	tree = parse_of(ctx, "1 + (a) => a")
+	_, fn_rhs := parser.node_binary_children(tree, tree.root)
+	open, _ := parser.node_function_offsets(tree, fn_rhs)
+	testing.expect_value(t, open, 4)
+	testing.expect_value(t, parser.node_text(tree, fn_rhs), "=>")
+}
+
+parse_comments :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Case :: struct {
+		text:    string,
+		refusal: parser.Refusal,
+		column:  u32,
+		form:    string,
+	}
+	cases := [?]Case {
+		{"1 + 2 // three", .None, 0, "(1 + 2)"},
+		{"f(1) // f(2", .None, 0, "f(1)"},
+		{"x = 1 // a variable", .None, 0, "1"},
+		{"\"a // b\"", .None, 0, "\"a // b\""},
+		{"(x) => x // the body ends here", .None, 0, "fn(x => @x)"},
+		{"1//2", .None, 0, "1"},
+		{"// only a comment", .Line_Ends_Too_Soon, 18, "!Line_Ends_Too_Soon"},
+		{"1 + // two", .Line_Ends_Too_Soon, 11, "(1 + !Line_Ends_Too_Soon)"},
+		{"/", .Unexpected, 1, "!Unexpected"},
+		{"1 / / 2", .Unexpected, 5, "(1 / !Unexpected)"},
+		{"/ / 2", .Unexpected, 1, "!Unexpected"},
+	}
+	for item in cases {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == item.refusal && (item.refusal == .None || tree.refusal.place.column == item.column) && form == item.form)
+		memory.arena_reset(ctx.arena, mark)
+	}
+	tree := parse_of(ctx, "x = 1 // a variable")
+	testing.expect_value(t, tree.assigned_name, "x")
+	tree = parse_of(ctx, "1 // 2 + 3")
+	testing.expect_value(t, tree.node_count, 1)
+}
+
+parse_function_edges :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	tree := parse_of(ctx, "(a,b,c,d,e,f,g,h,i,j,k,l) => a")
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	parameters := 0
+	for child in parser.node_children(tree, tree.root) {
+		if parser.node_at(tree, child).kind == .Parameter {
+			parameters += 1
+		}
+	}
+	testing.expect_value(t, parameters, parser.ARGUMENT_CAPACITY)
+
+	levels := nesting_deepest(t, ctx, "()=>", "1", "")
+	deepest := concat2(ctx.arena, repeat_string(ctx.arena, "()=>", levels), "1")
+	tree = parse_of(ctx, deepest)
+	depth := 0
+	for index := tree.root; parser.node_at(tree, index).kind == .Function; index = parser.node_children(tree, index)[0] {
+		depth += 1
+	}
+	testing.expect_value(t, depth, levels)
+
+	builder := strings.builder_make(ctx.arena)
+	_ = strings.builder_append_string(&builder, "[")
+	items := (parser.TEXT_BYTES_MOST - 2 + 1) / 2
+	for item in 0 ..< items {
+		if item > 0 {
+			_ = strings.builder_append_string(&builder, ",")
+		}
+		_ = strings.builder_append_string(&builder, "1")
+	}
+	_ = strings.builder_append_string(&builder, "]")
+	widest := strings.builder_to_string(&builder)
+	testing.expect(t, len(widest) <= parser.TEXT_BYTES_MOST)
+	tree = parse_of(ctx, widest)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect_value(t, len(parser.node_children(tree, tree.root)), items)
+}
+
+parse_layer5_forms_and_refusals :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	VALID_HASH :: "blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	Refusal_Case :: struct {
+		text:    string,
+		refusal: parser.Refusal,
+		column:  u32,
+	}
+	refusals := [?]Refusal_Case {
+		{"blake3:", .Hash_Not_Valid, 1},
+		{"blake3:0", .Hash_Not_Valid, 1},
+		{"blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde", .Hash_Not_Valid, 1},
+		{"blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0", .Hash_Not_Valid, 1},
+		{"blake3:0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef", .Hash_Not_Valid, 1},
+		{"module(blake3:zzzz)", .Hash_Not_Valid, 8},
+		{"if true", .If_Then_Missing, 8},
+		{"if true 1 else 2", .If_Then_Missing, 9},
+		{"if true then 1", .If_Else_Missing, 15},
+		{"if true then 1 2", .If_Else_Missing, 16},
+		{"if true then 1 else", .Line_Ends_Too_Soon, 20},
+		{"then", .Word_As_Name, 1},
+		{"else", .Word_As_Name, 1},
+		{"if = 1", .Word_As_Name, 1},
+		{"{then = 1}", .Word_As_Name, 2},
+		{"let else = 1 in 2", .Word_As_Name, 5},
+		{"(true) => 1", .Word_As_Name, 2},
+	}
+	for item in refusals {
+		tree := parse_of(ctx, item.text)
+		testing.expect(t, tree.refusal.refusal == item.refusal && tree.refusal.place.column == item.column)
+	}
+
+	Form_Case :: struct {
+		text: string,
+		form: string,
+	}
+	forms := [?]Form_Case {
+		{VALID_HASH, VALID_HASH},
+		{"module(" + VALID_HASH + ")", "module(" + VALID_HASH + ")"},
+		{"declaration(" + VALID_HASH + ")", "declaration(" + VALID_HASH + ")"},
+		{"plan { a = 1 }", "plan(#{a = 1})"},
+		{"lexicon { inputs = { m = catalog } }", "lexicon(#{inputs = #{m = catalog}})"},
+		{"let f = (r) => r.a in f { a = 42 }", "let(f = fn(r => @r.a); @f(#{a = 42}))"},
+		{"let gt = { app = (x) => x } in gt.app(1)", "let(gt = #{app = fn(x => @x)}; @gt.app(1))"},
+		{"if true then 1 else 2", "if(true; 1; 2)"},
+		{"if x <= 10 then x + 1 else x - 1", "if((x <= 10); (x + 1); (x - 1))"},
+		{"if a = b then 1 else 0", "if((a = b); 1; 0)"},
+		{"if a != b then 1 else 0", "if((a != b); 1; 0)"},
+		{"({good = 42, bad = 1 / 0}).good", "#{good = 42, bad = (1 / 0)}.good"},
+		{"(r with {a = 1}).a", "(r with #{a = 1}).a"},
+		{"import(\"pins.lex\").gt.tree", "import(\"pins.lex\").gt.tree"},
+	}
+	for item in forms {
+		mark := memory.arena_mark(ctx.arena)
+		tree := parse_of(ctx, item.text)
+		form := tree_form(ctx.arena, tree, tree.root)
+		testing.expect(t, tree.refusal.refusal == .None && form == item.form)
+		memory.arena_reset(ctx.arena, mark)
+	}
+}
+
+parse_multiline_declarations_and_bounds :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	storage := make_decl_storage(ctx.arena, 1024)
+	tree := ctx.tree
+
+	source := "// A multi-line lexicon declaration.\nlet\n\th = blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef,\n\tdouble = (x) =>\n\t\tx * 2,\nin\nlexicon {\n\t// Inputs with trailing comma.\n\tinputs = {\n\t\tmodus = catalog,\n\t\twren  = declaration(h),\n\t},\n\toutputs = {\n\t\tnums = [\n\t\t\t1,\n\t\t\t2,\n\t\t\tdouble(3),\n\t\t] |> map((x) => x + 1),\n\t},\n}\n"
+	parser.parse_declaration(source, storage, tree)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect(t, tree.node_count > 10)
+	root := parser.node_at(tree, tree.root)
+	testing.expect(t, root != nil && root.kind == .Let && parser.node_place(tree, tree.root).line == 2)
+
+	parser.parse_declaration("a = 1", storage, tree)
+	testing.expect_value(t, tree.assigned_name, "")
+	testing.expect_value(t, parser.node_at(tree, tree.root).kind, parser.Node_Kind.Binary)
+	testing.expect_value(t, parser.node_operator(tree, tree.root), parser.Operator.Equal)
+
+	deep := nesting_text_of(ctx.arena, "(", "1", ")", 300)
+	parser.parse_declaration(deep, storage, tree, parser.DECLARATION_TEXT_BYTES_MOST, 64)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Nesting_Too_Deep)
+
+	tiny_nodes: [4]parser.Ast_Node
+	tiny_extra: [4]parser.Node_Index
+	tiny_scratch: [4]parser.Node_Index
+	parser.parse_declaration("{ a = 1, b = 2, c = 3 }", {nodes = tiny_nodes[:], extra_children = tiny_extra[:], scratch_children = tiny_scratch[:]}, tree)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Nodes_Full)
+
+	parser.parse_declaration("1 + 2 + 3", storage, tree, text_bytes_most = 4)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Text_Too_Long)
+}
+
+// L4 parser features and refusals: string escapes, ${...} interpolation,
+// && / || / ! / ++ precedence, and record destructuring patterns.
+lex_v2_l4_parser_forms_and_refusals :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	// Escapes decoder edge cases (control characters refused per text_encoding).
+	buf: [64]u8
+	w, _, ok := parser.decode_text_escapes("a\\\\b\\\"c\\$d\\u{41}\\u{1F600}", buf[:])
+	testing.expect(t, ok)
+	testing.expect_value(t, string(buf[:w]), "a\\b\"c$dA😀")
+
+	bad_escapes := [?]string{
+		"\\q",
+		"\\n",
+		"\\r",
+		"\\t",
+		"\\",
+		"\\u{}",
+		"\\u{0}",
+		"\\u{0A}",
+		"\\u{1F}",
+		"\\u{7F}",
+		"\\u{80}",
+		"\\u{9F}",
+		"\\u{1234567}",
+		"\\u{D800}",
+		"\\u{DFFF}",
+		"\\u{110000}",
+		"\\u{41",
+		"\\u41",
+	}
+	for bad in bad_escapes {
+		_, _, bok := parser.decode_text_escapes(bad, buf[:])
+		testing.expect(t, !bok)
+	}
+
+	// Refused forms in parser.
+	Refusal_Case :: struct {
+		text:    string,
+		refusal: parser.Refusal,
+	}
+	bad_cases := [?]Refusal_Case {
+		{"\"bad \\q\"", .Escape_Not_Valid},
+		{"\"ctl \\n\"", .Escape_Not_Valid},
+		{"\"ctl \\r\"", .Escape_Not_Valid},
+		{"\"ctl \\t\"", .Escape_Not_Valid},
+		{"\"ctl \\u{0}\"", .Escape_Not_Valid},
+		{"\"ctl \\u{7F}\"", .Escape_Not_Valid},
+		{"\"ctl \\u{9F}\"", .Escape_Not_Valid},
+		{"\"surrogate \\u{D800}\"", .Escape_Not_Valid},
+		{"\"too high \\u{110000}\"", .Escape_Not_Valid},
+		{"\"interp ${1 + 2\"", .Interpolation_Close_Missing},
+		{"let { a, a } = r in a", .Pattern_Field_Twice},
+		{"let { ..., a } = r in a", .Pattern_Rest_Not_Last},
+		{"let { 123 } = r in 1", .Pattern_Field_Missing},
+		{"let { a b } = r in a", .Pattern_Close_Missing},
+		{"let r @ x = 1 in r", .Pattern_At_Missing_Brace},
+		{"({ a, a }) => a", .Pattern_Field_Twice},
+		{"({ ..., a }) => a", .Pattern_Rest_Not_Last},
+		{"(r @ x) => r", .Pattern_At_Missing_Brace},
+	}
+	bufs := ctx.buf
+	tree := ctx.tree
+	for bc in bad_cases {
+		parser.parse_console(bc.text, {}, bufs, tree)
+		testing.expect_value(t, tree.refusal.refusal, bc.refusal)
+	}
+
+	// Accepted forms & precedence.
+	ok_cases := [?]string {
+		"\"hello \\\"world\\\" \\\\ \\$1 \\u{41}\"",
+		"\"a ${1 + 2} b ${\"nested\"} c\"",
+		"!true && false || 1 = 1",
+		"[1, 2] ++ [3, 4] = [1, 2, 3, 4]",
+		"let { a, b = 10, ... } = r in a + b",
+		"let whole @ { a, b } = r in a",
+		"({ a, b = 2 }) => a + b",
+		"(r @ { a, ... }) => a",
+	}
+	for src in ok_cases {
+		parser.parse_console(src, {}, bufs, tree)
+		testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	}
+}
+
+lex_v3_grammar_parse_and_refusals :: proc(t: ^testing.T, ctx: ^Parser_Ctx) {
+	Bad_Case :: struct {
+		text:    string,
+		refusal: parser.Refusal,
+	}
+	bad_cases := [?]Bad_Case {
+		{"{ a.b = 1, a.b = 2 }", .Literal_Field_Twice},
+		{"{ a = { b = 1 }, a.b = 2 }", .Literal_Path_Conflict},
+		{"{ a.b = 1, a = { b = 2 } }", .Literal_Path_Conflict},
+		{"{ a.b.c = 1, a.b = 2 }", .Literal_Path_Conflict},
+		{"{ a..b = 1 }", .Literal_Name_Missing},
+		{"{ a. = 1 }", .Literal_Name_Missing},
+		{"{ a.let = 1 }", .Word_As_Name},
+		{"{ for 123 in xs: \"a\" = 1 }", .Comp_Bind_Missing},
+		{"{ for x xs: \"a\" = 1 }", .Comp_In_Missing},
+		{"{ for x in xs \"a\" = 1 }", .Comp_Colon_Missing},
+		{"{ for x in xs: \"a\" 1 }", .Comp_Equal_Missing},
+		{"match x 1 => 2", .Match_Open_Missing},
+		{"match x {}", .Match_Empty},
+		{"match x { 1 2 }", .Match_Arrow_Missing},
+		{"match x { 1 => 2 3 => 4 }", .Match_Close_Missing},
+		{"match x { [1] => 2 }", .Match_Pattern_Expected},
+		{"match x { { a = y, b = y } => y }", .Match_Duplicate_Bind},
+		{"match x { r @ { r } => r }", .Match_Duplicate_Bind},
+		{"(x: UnknownKind) => x", .Param_Kind_Unknown},
+		{"(x: Integer[bogus]) => x", .Param_Unit_Not_Valid},
+		{"(x: Text[MiB]) => x", .Param_Unit_Not_Valid},
+		{"(x: Integer[MiB 1]) => x", .Param_Unit_Not_Valid},
+		{"({ x: BadKind }) => x", .Param_Kind_Unknown},
+	}
+	bufs := ctx.buf
+	tree := ctx.tree
+	for bc in bad_cases {
+		parser.parse_console(bc.text, {}, bufs, tree)
+		testing.expect_value(t, tree.refusal.refusal, bc.refusal)
+	}
+
+	ok_cases := [?]string {
+		"{ host, port, src }",
+		"{ host, port = 8080 }",
+		"plan with { display.font = .spleen, net.port = 8080 }",
+		"64 MiB + 2048 pages",
+		"120 ms",
+		"{ for x in xs: x = x }",
+		"{ for { name, val } in xs if val > 0: name = val }",
+		"match x { -1 => \"neg\", 0 => \"zero\", .Verify => \"v\", { mode = .Verify, port = p, ... } if p > 0 => p, r @ { a } => a, _ => 0 }",
+		"cfg.port ?? 8080",
+		"cfg.net.port ?? fallback.port ?? 8080",
+		"(src: Tree_Ref, size: Integer[MiB], opt: Enum = .Speed) => size",
+		"({ src: Tree_Ref, opt: Enum = .Speed, ... }) => src",
+	}
+	for src in ok_cases {
+		parser.parse_console(src, {}, bufs, tree)
+		testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	}
+
+	// Verify unit literals parse exact Integer_Unit in Ast_Node.aux without crossing newlines.
+	parser.parse_declaration("1\ns", parser.console_tree_storage(bufs), tree)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Unexpected)
+
+	parser.parse_console("64 MiB", {}, bufs, tree)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	testing.expect_value(t, parser.node_integer(tree, tree.root), i64(64))
+	u := parser.node_integer_unit(tree, tree.root)
+	testing.expect_value(t, u.kind, value_kinds.Value_Kind.Size)
+	testing.expect_value(t, u.unit, u8(value_kinds.Size_Unit.Mebibytes))
+
+	// Match arm duplicate-binding detection works past 64 bindings both without
+	// parser.dup (console tree-scan tier) and with parser.dup (declaration hash tier).
+	ok_arm_b := strings.builder_make(ctx.arena)
+	_ = strings.builder_append_string(&ok_arm_b, "match x { { ")
+	for i in 0 ..< 70 {
+		if i > 0 {
+			_ = strings.builder_append_string(&ok_arm_b, ", ")
+		}
+		args := [1]format.Value{format.value(i)}
+		_ = format.write_template(&ok_arm_b, "f{0} = v{0}", args[:])
+	}
+	_ = strings.builder_append_string(&ok_arm_b, " } => v69 }")
+	ok_arm := strings.builder_to_string(&ok_arm_b)
+
+	dup_arm_b := strings.builder_make(ctx.arena)
+	_ = strings.builder_append_string(&dup_arm_b, "match x { { ")
+	for i in 0 ..< 70 {
+		if i > 0 {
+			_ = strings.builder_append_string(&dup_arm_b, ", ")
+		}
+		args := [1]format.Value{format.value(i)}
+		_ = format.write_template(&dup_arm_b, "f{0} = v{0}", args[:])
+	}
+	_ = strings.builder_append_string(&dup_arm_b, ", f70 = v68 } => v68 }")
+	dup_arm := strings.builder_to_string(&dup_arm_b)
+
+	// Console storage (no dup hash table -> promotes past 16 to exact tree scan).
+	parser.parse_console(ok_arm, {}, bufs, tree)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	parser.parse_console(dup_arm, {}, bufs, tree)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Match_Duplicate_Bind)
+
+	// Declaration storage with String_Interner + dup table (promotes past 16 to O(1) hash).
+	ibytes, ok1 := memory.arena_allocate_slice(ctx.arena, u8, 16 * 1024)
+	assert(ok1)
+	ispans, ok2 := memory.arena_allocate_slice(ctx.arena, parser.Sym_Span, 512)
+	assert(ok2)
+	ictrls, ok3 := memory.arena_allocate_slice(ctx.arena, u8, 1024)
+	assert(ok3)
+	irefs, ok4 := memory.arena_allocate_slice(ctx.arena, u32, 1024)
+	assert(ok4)
+	interner, iok := parser.interner_init(ictrls, irefs, ispans, ibytes, 11)
+	testing.expect(t, iok)
+	dup_ctrls, ok5 := memory.arena_allocate_slice(ctx.arena, u8, 1024)
+	assert(ok5)
+	dup_refs, ok6 := memory.arena_allocate_slice(ctx.arena, u32, 1024)
+	assert(ok6)
+	dup_keys, ok7 := memory.arena_allocate_slice(ctx.arena, u64, 512)
+	assert(ok7)
+	dup_nodes, ok8 := memory.arena_allocate_slice(ctx.arena, parser.Node_Index, 512)
+	assert(ok8)
+	decl_storage := parser.console_tree_storage(bufs)
+	decl_storage.interner = &interner
+	decl_storage.dup_controls = dup_ctrls
+	decl_storage.dup_refs = dup_refs
+	decl_storage.dup_keys = dup_keys
+	decl_storage.dup_nodes = dup_nodes
+
+	parser.parse_declaration(ok_arm, decl_storage, tree)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.None)
+	parser.parse_declaration(dup_arm, decl_storage, tree)
+	testing.expect_value(t, tree.refusal.refusal, parser.Refusal.Match_Duplicate_Bind)
+}

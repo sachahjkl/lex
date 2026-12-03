@@ -16,4 +16,3 @@ Planned work for Lex, its standalone CLI, its freestanding packages, and its doc
 
 - **Language Server Protocol (`lex lsp`)**: provide diagnostics, formatting, hover types, and go-to-definition for `.lex` files using the freestanding parser and linter.
 - **Editor tree-sitter grammar**: publish a grammar derived from the canonical Lex grammar for external editors.
-- **Self-hosted Lex evaluator in Formula**: translate the freestanding evaluator core once Formula compiles full library packages.

@@ -1,0 +1,155 @@
+module evaluator_suite
+
+import "formula:memory"
+import "formula:strings"
+import "lex:blake3"
+import "lex:evaluator"
+
+repeat_str :: proc(arena: ^memory.Arena, text: string, count: int) -> string {
+	b := strings.builder_make(arena)
+	if len(text) > 0 && count > 0 {
+		_ = strings.builder_reserve(&b, len(text) * count)
+		for _ in 0 ..< count {
+			_ = strings.builder_append_string(&b, text)
+		}
+	}
+	return strings.builder_to_string(&b)
+}
+
+concat_parts :: proc(arena: ^memory.Arena, parts: []string) -> string {
+	total := 0
+	for p in parts {
+		total += len(p)
+	}
+	b := strings.builder_make(arena)
+	if total > 0 {
+		_ = strings.builder_reserve(&b, total)
+	}
+	for p in parts {
+		_ = strings.builder_append_string(&b, p)
+	}
+	return strings.builder_to_string(&b)
+}
+
+concat2 :: proc(arena: ^memory.Arena, a: string, b: string) -> string {
+	parts := [2]string{a, b}
+	return concat_parts(arena, parts[:])
+}
+
+concat3 :: proc(arena: ^memory.Arena, a: string, b: string, c: string) -> string {
+	parts := [3]string{a, b, c}
+	return concat_parts(arena, parts[:])
+}
+
+concat4 :: proc(arena: ^memory.Arena, a: string, b: string, c: string, d: string) -> string {
+	parts := [4]string{a, b, c, d}
+	return concat_parts(arena, parts[:])
+}
+
+concat5 :: proc(arena: ^memory.Arena, a: string, b: string, c: string, d: string, e: string) -> string {
+	parts := [5]string{a, b, c, d, e}
+	return concat_parts(arena, parts[:])
+}
+
+join_strings :: proc(arena: ^memory.Arena, parts: []string, sep: string) -> string {
+	b := strings.builder_make(arena)
+	for p, i in parts {
+		if i > 0 {
+			_ = strings.builder_append_string(&b, sep)
+		}
+		_ = strings.builder_append_string(&b, p)
+	}
+	return strings.builder_to_string(&b)
+}
+
+index_any :: proc(text: string, chars: string) -> int {
+	for i in 0 ..< len(text) {
+		ch := text[i]
+		for j in 0 ..< len(chars) {
+			if ch == chars[j] {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+builder_append_padded_int :: proc(b: ^strings.String_Builder, value: int, width: int) {
+	v := value
+	if v < 0 {
+		_ = strings.builder_append_byte(b, '-')
+		v = -v
+	}
+	digits: [32]u8
+	count := 0
+	if v == 0 {
+		digits[0] = '0'
+		count = 1
+	} else {
+		for v > 0 {
+			digits[count] = '0' + u8(v % 10)
+			count += 1
+			v /= 10
+		}
+	}
+	w := width
+	for count < w {
+		_ = strings.builder_append_byte(b, '0')
+		w -= 1
+	}
+	for i := count - 1; i >= 0; i -= 1 {
+		_ = strings.builder_append_byte(b, digits[i])
+	}
+}
+
+hash_literal_arena :: proc(arena: ^memory.Arena, hash: blake3.Hash) -> string {
+	hex := "0123456789abcdef"
+	buf, ok := memory.arena_allocate_bytes(arena, 7 + 64, 1)
+	assert(ok)
+	copy(buf[:7], "blake3:")
+	for b, i in hash {
+		buf[7 + i * 2] = hex[b >> 4]
+		buf[7 + i * 2 + 1] = hex[b & 0x0f]
+	}
+	return string(buf)
+}
+
+hash_literal_of_arena :: proc(arena: ^memory.Arena, tag: string) -> (hash: blake3.Hash, text: string) {
+	hash = blake3.hash(transmute([]u8)tag)
+	return hash, hash_literal_arena(arena, hash)
+}
+
+workspace_make_scaled :: proc(arena: ^memory.Arena, scale: uint = 0) -> ^evaluator.Declaration_Workspace {
+	ws, ok_ws := memory.arena_allocate(arena, evaluator.Declaration_Workspace)
+	assert(ok_ws)
+	pools := evaluator.declaration_pools_of_scale(scale)
+	backing, ok_mem := memory.arena_allocate_bytes(arena, evaluator.declaration_workspace_bytes(pools), 64)
+	assert(ok_mem)
+	carved := evaluator.declaration_workspace_carve(ws, backing, pools)
+	assert(carved)
+	return ws
+}
+
+workspace_make_pools :: proc(arena: ^memory.Arena, pools: evaluator.Declaration_Pools) -> ^evaluator.Declaration_Workspace {
+	ws, ok_ws := memory.arena_allocate(arena, evaluator.Declaration_Workspace)
+	assert(ok_ws)
+	backing, ok_mem := memory.arena_allocate_bytes(arena, evaluator.declaration_workspace_bytes(pools), 64)
+	assert(ok_mem)
+	carved := evaluator.declaration_workspace_carve(ws, backing, pools)
+	assert(carved)
+	return ws
+}
+
+query_cache_make :: proc(
+	arena: ^memory.Arena,
+	pools: evaluator.Query_Cache_Pools = evaluator.QUERY_CACHE_DEFAULT_POOLS,
+	seed: u64 = 0x123456789abcdef0,
+) -> ^evaluator.Query_Cache {
+	c, ok_c := memory.arena_allocate(arena, evaluator.Query_Cache)
+	assert(ok_c)
+	backing, ok_mem := memory.arena_allocate_bytes(arena, evaluator.query_cache_bytes(pools), 64)
+	assert(ok_mem)
+	carved := evaluator.query_cache_carve(c, backing, pools, seed)
+	assert(carved)
+	return c
+}

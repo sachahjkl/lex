@@ -1,0 +1,258 @@
+module evaluator_suite
+
+import "formula:collections"
+import "formula:memory"
+import "formula:testing"
+import "lex:evaluator"
+import lex_parser "lex:parser"
+import errors "lex:schema"
+
+// An evaluation with no list, whose items a test fills with list_items_add.
+@(private = "file")
+fresh_evaluation :: proc(arena: ^memory.Arena) -> ^evaluator.Evaluation {
+	bufs, ok1 := memory.arena_allocate(arena, lex_parser.Console_Tree_Buffers)
+	assert(ok1)
+	tree, ok2 := memory.arena_allocate(arena, lex_parser.Syntax_Tree)
+	assert(ok2)
+	lex_parser.parse_console("0", {}, bufs, tree)
+	eval_bufs, ok3 := memory.arena_allocate(arena, evaluator.Console_Eval_Buffers)
+	assert(ok3)
+	evaluation, ok4 := memory.arena_allocate(arena, evaluator.Evaluation)
+	assert(ok4)
+	evaluator.evaluation_start(evaluation, tree, .Console, {}, eval_bufs)
+	return evaluation
+}
+
+// An evaluation whose pool of items has more room than a line has: a test
+// of a kept list past its bounds needs a list that no line makes.
+@(private = "file")
+large_evaluation :: proc(arena: ^memory.Arena, items: int) -> ^evaluator.Evaluation {
+	bufs, ok1 := memory.arena_allocate(arena, lex_parser.Console_Tree_Buffers)
+	assert(ok1)
+	tree, ok2 := memory.arena_allocate(arena, lex_parser.Syntax_Tree)
+	assert(ok2)
+	lex_parser.parse_console("0", {}, bufs, tree)
+	eval_bufs, ok3 := memory.arena_allocate(arena, evaluator.Console_Eval_Buffers)
+	assert(ok3)
+	evaluation, ok4 := memory.arena_allocate(arena, evaluator.Evaluation)
+	assert(ok4)
+	pools := evaluator.console_eval_pools(eval_bufs)
+	list_items, ok5 := memory.arena_allocate_slice(arena, evaluator.Value, items)
+	assert(ok5)
+	pools.list_items = list_items
+	evaluator.evaluation_start_with_pools(evaluation, tree, .Console, {}, pools)
+	return evaluation
+}
+
+// list_of makes a List of the evaluation with the values.
+@(private = "file")
+list_of :: proc(t: ^testing.T, evaluation: ^evaluator.Evaluation, values: []evaluator.Host_Value) -> evaluator.Host_Value {
+	first, ok := evaluator.list_items_add_host(evaluation, values)
+	testing.expect(t, ok, "the items fit in the evaluation")
+	vm_list := evaluator.Value{kind = .List, data = u64(first), meta = u32(len(values))}
+	return evaluator.Host_Value{kind = .List, integer = i64(first), detail = u32(len(values)), vm_value = vm_list}
+}
+
+@(private = "file")
+integers :: proc(arena: ^memory.Arena, count: int, start: int = 0) -> []evaluator.Host_Value {
+	values, ok := memory.arena_allocate_slice(arena, evaluator.Host_Value, count)
+	assert(ok)
+	for index in 0 ..< len(values) {
+		values[index] = evaluator.Host_Value{kind = .Integer, integer = i64(start + index)}
+	}
+	return values
+}
+
+// The memory of a variable: its items and its bytes.
+@(private = "file")
+Kept :: struct {
+	items: [evaluator.KEPT_LIST_ITEM_CAPACITY]evaluator.Host_Value,
+	count: int,
+	bytes: [evaluator.KEPT_LIST_BYTE_CAPACITY]u8,
+	top:   u32,
+}
+
+@(private = "file")
+keep_into :: proc(t: ^testing.T, arena: ^memory.Arena, kept: ^Kept, evaluation: ^evaluator.Evaluation, value: evaluator.Host_Value) {
+	keeping, ok := memory.arena_allocate(arena, evaluator.List_Keeping)
+	assert(ok)
+	result := evaluator.list_keep(keeping, evaluation, value)
+	testing.expect_value(t, result.refusal, evaluator.List_Keep_Refusal.None)
+	kept.count = evaluator.list_keeping_commit(keeping, kept.items[:], kept.bytes[:])
+	kept.top = value.detail
+}
+
+@(private = "file")
+texts_of :: proc(arena: ^memory.Arena, evaluation: ^evaluator.Evaluation, value: evaluator.Host_Value) -> []string {
+	texts := collections.array_make(arena, string)
+	vm_val := value.vm_value.kind == .List ? value.vm_value : evaluator.Value{kind = .List, data = u64(value.integer), meta = value.detail}
+	for item in evaluator.list_items_of(evaluation, vm_val) {
+		if item.kind == .List {
+			sub := texts_of(arena, evaluation, evaluator.value_to_host(evaluation, item))
+			for s in sub {
+				_ = collections.array_append(&texts, s)
+			}
+		} else {
+			_ = collections.array_append(&texts, evaluator.value_text(evaluation, item))
+		}
+	}
+	return collections.array_slice(&texts)
+}
+
+// The bounds first: the bytes at the bound and one past, the items at the
+// bound and one past, the items of nested lists counted in all; each
+// refusal with its error record.
+a_kept_list_is_refused_past_its_bounds_with_an_error_record :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	keeping, ok := memory.arena_allocate(arena, evaluator.List_Keeping)
+	assert(ok)
+	whole := repeat_str(arena, "a", evaluator.KEPT_LIST_BYTE_CAPACITY)
+	evaluation := fresh_evaluation(arena)
+	v_at := [1]evaluator.Host_Value{{kind = .Text, text = whole}}
+	at_bound := list_of(t, evaluation, v_at[:])
+	testing.expect_value(t, evaluator.list_keep(keeping, evaluation, at_bound).refusal, evaluator.List_Keep_Refusal.None)
+	testing.expect_value(t, keeping.byte_count, evaluator.KEPT_LIST_BYTE_CAPACITY)
+	v_past := [2]evaluator.Host_Value{{kind = .Text, text = whole}, {kind = .Text, text = "b"}}
+	past := list_of(t, evaluation, v_past[:])
+	result := evaluator.list_keep(keeping, evaluation, past)
+	testing.expect_value(t, result.refusal, evaluator.List_Keep_Refusal.Bytes_Full)
+	testing.expect_value(t, result.record, errors.error_make(.Over_Limit, .Bytes, 0, evaluator.KEPT_LIST_BYTE_CAPACITY + 1, evaluator.KEPT_LIST_BYTE_CAPACITY))
+	// An empty text takes no byte, also at the bound.
+	v_empty := [2]evaluator.Host_Value{{kind = .Text, text = whole}, {kind = .Text, text = ""}}
+	empty := list_of(t, evaluation, v_empty[:])
+	testing.expect_value(t, evaluator.list_keep(keeping, evaluation, empty).refusal, evaluator.List_Keep_Refusal.None)
+
+	evaluation = fresh_evaluation(arena)
+	items := list_of(t, evaluation, integers(arena, evaluator.KEPT_LIST_ITEM_CAPACITY))
+	testing.expect_value(t, evaluator.list_keep(keeping, evaluation, items).refusal, evaluator.List_Keep_Refusal.None)
+	testing.expect_value(t, keeping.item_count, evaluator.KEPT_LIST_ITEM_CAPACITY)
+	evaluation = large_evaluation(arena, evaluator.KEPT_LIST_ITEM_CAPACITY + 1)
+	items = list_of(t, evaluation, integers(arena, evaluator.KEPT_LIST_ITEM_CAPACITY + 1))
+	result = evaluator.list_keep(keeping, evaluation, items)
+	testing.expect_value(t, result.refusal, evaluator.List_Keep_Refusal.Items_Full)
+	testing.expect_value(t, result.record, errors.error_make(.Over_Limit, .None, 0, evaluator.KEPT_LIST_ITEM_CAPACITY + 1, evaluator.KEPT_LIST_ITEM_CAPACITY))
+
+	// Two nested lists of the half of the bound less one item, and the two
+	// lists: the bound in all, kept; one item more in a nested list:
+	// refused.
+	HALF :: evaluator.KEPT_LIST_ITEM_CAPACITY / 2
+	evaluation = large_evaluation(arena, 3 * evaluator.KEPT_LIST_ITEM_CAPACITY)
+	inner := list_of(t, evaluation, integers(arena, HALF - 1))
+	v_outer1 := [2]evaluator.Host_Value{inner, inner}
+	outer := list_of(t, evaluation, v_outer1[:])
+	testing.expect_value(t, evaluator.list_keep(keeping, evaluation, outer).refusal, evaluator.List_Keep_Refusal.None)
+	testing.expect_value(t, keeping.item_count, evaluator.KEPT_LIST_ITEM_CAPACITY)
+	larger := list_of(t, evaluation, integers(arena, HALF))
+	v_outer2 := [2]evaluator.Host_Value{inner, larger}
+	outer = list_of(t, evaluation, v_outer2[:])
+	result = evaluator.list_keep(keeping, evaluation, outer)
+	testing.expect_value(t, result.refusal, evaluator.List_Keep_Refusal.Items_Full)
+	testing.expect_value(t, result.record.limit, i64(evaluator.KEPT_LIST_ITEM_CAPACITY))
+}
+
+@(private = "file")
+description_of_the_line :: proc "contextless" (file: []u8) -> bool {
+	return len(file) == 3
+}
+
+// The items that no kept list holds: a function, a table, a hash, a record
+// whose description lives in its line, a value of another kind; also inside
+// a nested list. A record whose description stays is kept with its bytes.
+a_kept_list_refuses_the_items_of_its_line :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	keeping, ok := memory.arena_allocate(arena, evaluator.List_Keeping)
+	assert(ok)
+	line_file_arr := [3]u8{1, 2, 3}
+	module_file_arr := [4]u8{1, 2, 3, 4}
+	record_arr := [4]u8{9, 8, 7, 6}
+	line_file := line_file_arr[:]
+	module_file := module_file_arr[:]
+	record := record_arr[:]
+	Case :: struct {
+		item:    evaluator.Host_Value,
+		refusal: evaluator.List_Keep_Refusal,
+	}
+	cases := [6]Case{
+		{{kind = .Function}, .Function},
+		{{kind = .Table, record = record}, .Table},
+		{{kind = .Hash}, .Hash},
+		{{kind = .Record, file = line_file, record = record}, .Description_Of_Line},
+		{{kind = .Bytes, record = record}, .Kind},
+		{{kind = .Stream}, .Kind},
+	}
+	for item in cases {
+		evaluation := fresh_evaluation(arena)
+		v_alone := [2]evaluator.Host_Value{{kind = .Integer, integer = 1}, item.item}
+		alone := list_of(t, evaluation, v_alone[:])
+		result := evaluator.list_keep(keeping, evaluation, alone, description_of_the_line)
+		testing.expect(t, result.refusal == item.refusal && result.kind == item.item.kind, "kept list item refusal mismatch")
+		v_nested := [1]evaluator.Host_Value{alone}
+		nested := list_of(t, evaluation, v_nested[:])
+		testing.expect_value(t, evaluator.list_keep(keeping, evaluation, nested, description_of_the_line).refusal, item.refusal)
+	}
+	evaluation := fresh_evaluation(arena)
+	v_kept := [1]evaluator.Host_Value{{kind = .Record, file = module_file, record = record}}
+	kept_record := list_of(t, evaluation, v_kept[:])
+	testing.expect_value(t, evaluator.list_keep(keeping, evaluation, kept_record, description_of_the_line).refusal, evaluator.List_Keep_Refusal.None)
+	testing.expect(t, raw_data(keeping.items[0].record) != raw_data(record))
+	testing.expect_value(t, keeping.items[0].record[3], u8(6))
+}
+
+// A line reads a full kept list among the items of its evaluation: one
+// fits, the second is refused with its error record and adds nothing.
+two_full_kept_lists_do_not_fit_in_one_line :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	kept, ok_k := memory.arena_allocate(arena, Kept)
+	assert(ok_k)
+	source := fresh_evaluation(arena)
+	keep_into(t, arena, kept, source, list_of(t, source, integers(arena, evaluator.KEPT_LIST_ITEM_CAPACITY)))
+	evaluation := fresh_evaluation(arena)
+	value, _, ok := evaluator.kept_list_read(evaluation, kept.items[:kept.count], kept.top)
+	testing.expect(t, ok)
+	testing.expect_value(t, value.integer, i64(0))
+	record: errors.Error_Record
+	_, record, ok = evaluator.kept_list_read(evaluation, kept.items[:kept.count], kept.top)
+	testing.expect(t, !ok)
+	testing.expect_value(t, record, errors.error_make(.Over_Limit, .None, 0, 2 * evaluator.KEPT_LIST_ITEM_CAPACITY, evaluator.LIST_ITEM_CAPACITY))
+	testing.expect_value(t, evaluation.list_item_count, evaluator.LIST_ITEM_CAPACITY)
+}
+
+// y = x keeps a copy: a new value of x leaves y. x = [x, x] reads the old
+// items of x while the new list goes into the same memory.
+a_kept_list_is_a_copy_that_its_own_change_reads :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	x, ok_x := memory.arena_allocate(arena, Kept)
+	assert(ok_x)
+	y, ok_y := memory.arena_allocate(arena, Kept)
+	assert(ok_y)
+	first := fresh_evaluation(arena)
+	v_init := [2]evaluator.Host_Value{{kind = .Text, text = "ab"}, {kind = .Text, text = "cd"}}
+	keep_into(t, arena, x, first, list_of(t, first, v_init[:]))
+
+	second := fresh_evaluation(arena)
+	read, _, ok := evaluator.kept_list_read(second, x.items[:x.count], x.top)
+	testing.expect(t, ok)
+	keep_into(t, arena, y, second, read)
+	v_zz := [1]evaluator.Host_Value{{kind = .Text, text = "zz"}}
+	keep_into(t, arena, x, second, list_of(t, second, v_zz[:]))
+	third := fresh_evaluation(arena)
+	y_read, _, _ := evaluator.kept_list_read(third, y.items[:y.count], y.top)
+	y_texts := texts_of(arena, third, y_read)
+	testing.expect_value(t, len(y_texts), 2)
+	testing.expect_value(t, y_texts[0], "ab")
+	testing.expect_value(t, y_texts[1], "cd")
+
+	// x = [y, y] into y itself, through the copy.
+	fourth := fresh_evaluation(arena)
+	y_read, _, _ = evaluator.kept_list_read(fourth, y.items[:y.count], y.top)
+	v_yy := [2]evaluator.Host_Value{y_read, y_read}
+	keep_into(t, arena, y, fourth, list_of(t, fourth, v_yy[:]))
+	testing.expect_value(t, y.count, 6)
+	fifth := fresh_evaluation(arena)
+	y_read, _, _ = evaluator.kept_list_read(fifth, y.items[:y.count], y.top)
+	texts := texts_of(arena, fifth, y_read)
+	testing.expect_value(t, len(texts), 4)
+	for text, index in texts {
+		testing.expect_value(t, text, index % 2 == 0 ? "ab" : "cd")
+	}
+	for item in evaluator.list_items_of(fifth, y_read.vm_value) {
+		testing.expect_value(t, item.kind, evaluator.Kind.List)
+		testing.expect_value(t, item.meta, u32(2))
+	}
+}

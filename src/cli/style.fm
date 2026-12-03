@@ -1,0 +1,104 @@
+// Semantic CLI output styling: plain text by default when piped or under
+// NO_COLOR, and ANSI styling on interactive terminals or --color=always.
+module lex_cli
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+
+Color_Mode :: enum u8 {
+	Auto,
+	Always,
+	Never,
+}
+
+Output_Style :: struct {
+	ansi: bool,
+}
+
+style_resolve :: proc(arena: ^memory.Arena, mode: Color_Mode, stream_is_tty: bool) -> Output_Style {
+	switch mode {
+	case .Always:
+		return Output_Style{ansi = true}
+	case .Never:
+		return Output_Style{ansi = false}
+	case .Auto:
+		if arena != nil {
+			mark := memory.arena_mark(arena)
+			defer memory.arena_reset(arena, mark)
+			if val, found := os.environment_get(arena, "NO_COLOR"); found && len(val) > 0 {
+				return Output_Style{ansi = false}
+			}
+			if term, found := os.environment_get(arena, "TERM"); found && term == "dumb" {
+				return Output_Style{ansi = false}
+			}
+		}
+		return Output_Style{ansi = stream_is_tty}
+	}
+	return Output_Style{ansi = false}
+}
+
+style_for_stdout :: proc(arena: ^memory.Arena, mode: Color_Mode) -> Output_Style {
+	return style_resolve(arena, mode, os.stream_is_terminal(.Output))
+}
+
+style_for_stderr :: proc(arena: ^memory.Arena, mode: Color_Mode) -> Output_Style {
+	return style_resolve(arena, mode, os.stream_is_terminal(.Error))
+}
+
+style_wrap :: proc(arena: ^memory.Arena, style: Output_Style, code: string, text: string) -> string {
+	if !style.ansi || len(text) == 0 {
+		return text
+	}
+	builder := strings.builder_make(arena)
+	_ = strings.builder_append_string(&builder, "\x1b[")
+	_ = strings.builder_append_string(&builder, code)
+	_ = strings.builder_append_byte(&builder, 'm')
+	_ = strings.builder_append_string(&builder, text)
+	_ = strings.builder_append_string(&builder, "\x1b[0m")
+	return strings.builder_to_string(&builder)
+}
+
+style_heading :: proc(arena: ^memory.Arena, style: Output_Style, text: string) -> string {
+	return style_wrap(arena, style, "1", text)
+}
+
+style_error :: proc(arena: ^memory.Arena, style: Output_Style, text: string) -> string {
+	return style_wrap(arena, style, "1;31", text)
+}
+
+style_warning :: proc(arena: ^memory.Arena, style: Output_Style, text: string) -> string {
+	return style_wrap(arena, style, "1;33", text)
+}
+
+style_ok :: proc(arena: ^memory.Arena, style: Output_Style, text: string) -> string {
+	return style_wrap(arena, style, "1;32", text)
+}
+
+style_accent :: proc(arena: ^memory.Arena, style: Output_Style, text: string) -> string {
+	return style_wrap(arena, style, "36", text)
+}
+
+style_dim :: proc(arena: ^memory.Arena, style: Output_Style, text: string) -> string {
+	return style_wrap(arena, style, "2", text)
+}
+
+parse_color_flag :: proc "contextless" (arg: string) -> (mode: Color_Mode, matched: bool, valid: bool) {
+	if arg == "--color" {
+		return .Always, true, true
+	}
+	if !strings.has_prefix(arg, "--color=") {
+		return .Auto, false, true
+	}
+	val := arg[len("--color="):]
+	switch val {
+	case "auto":
+		return .Auto, true, true
+	case "always":
+		return .Always, true, true
+	case "never":
+		return .Never, true, true
+	case:
+		return .Auto, true, false
+	}
+}

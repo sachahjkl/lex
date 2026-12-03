@@ -1,0 +1,160 @@
+// Project automation tool for Lex: check, build, test, docs_verify, site, package, and ci.
+// Build with: formula --collection lex=src --out build build tools/lextool/build.fm
+// Run from the repository root: ./build/lextool <command>
+module lextool
+
+import "commands"
+import "formula:memory"
+import "formula:os"
+
+USAGE :: "usage: lextool check | build [--release] [--windows] | test | docs_verify | site | package | ci\n"
+
+ALL_PACKAGES :: [15]string{
+	"src/blake3",
+	"src/text",
+	"src/hash_table",
+	"src/units",
+	"src/schema",
+	"src/tree",
+	"src/output",
+	"src/language",
+	"src/parser",
+	"src/metadata",
+	"src/pins",
+	"src/evaluator",
+	"src/tools",
+	"src/driver",
+	"src/cli",
+}
+
+build_cli :: proc(arena: ^memory.Arena, release: bool, target_windows: bool) -> bool {
+	if !commands.make_directory_all(arena, "build") {
+		commands.write_stderr("lextool: cannot create build/\n")
+		return false
+	}
+	out_name := "build/lex.exe" if (target_windows || os.USE_WINDOWS) else "build/lex"
+	commands.write_stdout("lextool: building ")
+	commands.write_stdout(out_name)
+	if release {
+		commands.write_stdout(" (--release)")
+	}
+	commands.write_stdout("\n")
+
+	extra := [2]string{"--out", "build"}
+	if target_windows {
+		args := [6]string{"--define", "TARGET_OS=Windows", "--out", "build", "build", "build.fm"}
+		return commands.run_formula(arena, release, args[:])
+	}
+	_ = extra
+	args := [4]string{"--out", "build", "build", "build.fm"}
+	return commands.run_formula(arena, release, args[:])
+}
+
+run_tests :: proc(arena: ^memory.Arena) -> bool {
+	commands.write_stdout("lextool: running formula test tests (debug + --release)\n")
+	args := [2]string{"test", "tests"}
+	return commands.run_formula(arena, false, args[:])
+}
+
+run_package_checks :: proc(arena: ^memory.Arena) -> bool {
+	for pkg in ALL_PACKAGES {
+		commands.write_stdout("lextool: checking ")
+		commands.write_stdout(pkg)
+		commands.write_stdout("\n")
+		args := [2]string{"code", pkg}
+		if !commands.run_formula_quiet(arena, false, args[:]) {
+			return false
+		}
+	}
+	return true
+}
+
+run_ci :: proc(arena: ^memory.Arena) -> bool {
+	commands.write_stdout("lextool: checking changelog.d/ and ROADMAP.md\n")
+	if !commands.check(arena) do return false
+	if !run_package_checks(arena) do return false
+	if !build_cli(arena, true, false) do return false
+	if !run_tests(arena) do return false
+	if !commands.docs_verify(arena) do return false
+	if !commands.site(arena) do return false
+	commands.write_stdout("lextool: ci passed\n")
+	return true
+}
+
+main :: proc() -> int {
+	slab, alloc_ok := os.memory_allocate(64 * 1024 * 1024)
+	if !alloc_ok {
+		commands.write_stderr("lextool: cannot allocate working arena\n")
+		return 1
+	}
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	args, args_ok := os.command_line_arguments(&arena)
+	if !args_ok || len(args) < 2 {
+		commands.write_stderr(USAGE)
+		return 2
+	}
+
+	cmd := args[1]
+	ok := false
+	switch cmd {
+	case "check":
+		if len(args) != 2 {
+			commands.write_stderr(USAGE)
+			return 2
+		}
+		ok = commands.check(&arena)
+	case "build":
+		release := false
+		target_windows := false
+		for i := 2; i < len(args); i += 1 {
+			if args[i] == "--release" {
+				release = true
+			} else if args[i] == "--windows" {
+				target_windows = true
+			} else {
+				commands.write_stderr(USAGE)
+				return 2
+			}
+		}
+		ok = build_cli(&arena, release, target_windows)
+	case "test":
+		if len(args) != 2 {
+			commands.write_stderr(USAGE)
+			return 2
+		}
+		ok = run_tests(&arena)
+	case "docs_verify":
+		if len(args) != 2 {
+			commands.write_stderr(USAGE)
+			return 2
+		}
+		ok = commands.docs_verify(&arena)
+	case "site":
+		if len(args) != 2 {
+			commands.write_stderr(USAGE)
+			return 2
+		}
+		ok = commands.site(&arena)
+	case "package":
+		if len(args) != 2 {
+			commands.write_stderr(USAGE)
+			return 2
+		}
+		ok = commands.package_release(&arena)
+	case "ci":
+		if len(args) != 2 {
+			commands.write_stderr(USAGE)
+			return 2
+		}
+		ok = run_ci(&arena)
+	case "-h", "--help", "help":
+		commands.write_stdout(USAGE)
+		return 0
+	case:
+		commands.write_stderr(USAGE)
+		return 2
+	}
+	return 0 if ok else 1
+}

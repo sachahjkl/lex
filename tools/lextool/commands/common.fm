@@ -1,0 +1,234 @@
+// Shared filesystem, process, and string utilities for `tools/lextool`.
+module commands
+
+import "formula:collections"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sort"
+import "formula:strings"
+
+write_stdout :: proc(text: string) {
+	_ = os.write_standard_output(text)
+}
+
+write_stderr :: proc(text: string) {
+	_ = os.write_standard_error(text)
+}
+
+write_stderr_fmt :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	if text, ok := format.format_arena(arena, template, args); ok {
+		write_stderr(text)
+	}
+}
+
+write_stdout_fmt :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	if text, ok := format.format_arena(arena, template, args); ok {
+		write_stdout(text)
+	}
+}
+
+directory_entry_name_less :: proc(left: os.Directory_Entry, right: os.Directory_Entry) -> bool {
+	return left.name < right.name
+}
+
+entries_sorted :: proc(arena: ^memory.Arena, folder: string) -> (entries: []os.Directory_Entry, ok: bool) {
+	entries, ok = os.list_directory(arena, folder)
+	if !ok {
+		args := [1]format.Value{format.value(folder)}
+		write_stderr_fmt(arena, "lextool: cannot read folder {}\n", args[:])
+		return nil, false
+	}
+	sort.sort_slice(entries, directory_entry_name_less)
+	return entries, true
+}
+
+make_directory_all :: proc(arena: ^memory.Arena, dir_path: string) -> bool {
+	if len(dir_path) == 0 || dir_path == "." || os.is_directory(dir_path) {
+		return true
+	}
+	parent_dir := path.parent(dir_path)
+	if len(parent_dir) > 0 && parent_dir != dir_path && parent_dir != "." {
+		if !make_directory_all(arena, parent_dir) {
+			return false
+		}
+	}
+	if os.is_directory(dir_path) {
+		return true
+	}
+	return os.make_directory(dir_path)
+}
+
+remove_tree :: proc(arena: ^memory.Arena, target: string) -> bool {
+	if len(target) == 0 || !os.path_exists(target) {
+		return true
+	}
+	if !os.is_directory(target) {
+		return os.remove_file(target)
+	}
+	when os.USE_WINDOWS {
+		cmd := [5]string{"/c", "rmdir", "/s", "/q", target}
+		code, ok := os.run_process(arena, "cmd", cmd[:])
+		return ok && code == 0
+	} else when os.USE_LINUX {
+		cmd := [2]string{"-rf", target}
+		code, ok := os.run_process(arena, "rm", cmd[:])
+		return ok && code == 0
+	} else {
+		return false
+	}
+}
+
+copy_raw :: proc(arena: ^memory.Arena, from: string, to: string) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	data, read_ok := os.read_entire_file(arena, from)
+	if !read_ok {
+		args := [1]format.Value{format.value(from)}
+		write_stderr_fmt(arena, "lextool: cannot read {}\n", args[:])
+		return false
+	}
+	if !os.write_entire_file(to, data) {
+		args := [1]format.Value{format.value(to)}
+		write_stderr_fmt(arena, "lextool: cannot write {}\n", args[:])
+		return false
+	}
+	return true
+}
+
+resolve_formula_binary :: proc(arena: ^memory.Arena) -> string {
+	if val, found := os.environment_get(arena, "FORMULA"); found && len(val) > 0 {
+		return val
+	}
+	return "formula"
+}
+
+build_formula_args :: proc(arena: ^memory.Arena, release: bool, tail: []string) -> (args: []string, ok: bool) {
+	cmd := collections.array_make(arena, string)
+	if release {
+		if !collections.array_append(&cmd, "--release") do return nil, false
+	}
+	if lib_dir, has_lib := os.environment_get(arena, "FORMULA_LIBRARY"); has_lib && len(lib_dir) > 0 {
+		if !collections.array_append(&cmd, "--collection") do return nil, false
+		kv_args := [1]format.Value{format.value(lib_dir)}
+		kv, kv_ok := format.format_arena(arena, "formula={}", kv_args[:])
+		if !kv_ok do return nil, false
+		if !collections.array_append(&cmd, kv) do return nil, false
+	}
+	if !collections.array_append(&cmd, "--collection") do return nil, false
+	if !collections.array_append(&cmd, "lex=src") do return nil, false
+	for item in tail {
+		if !collections.array_append(&cmd, item) do return nil, false
+	}
+	return collections.array_slice(&cmd), true
+}
+
+run_formula :: proc(arena: ^memory.Arena, release: bool, tail: []string) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+
+	exe := resolve_formula_binary(arena)
+	args, ok := build_formula_args(arena, release, tail)
+	if !ok do return false
+
+	exit_code, run_ok := os.run_process(arena, exe, args)
+	if !run_ok {
+		fargs := [1]format.Value{format.value(exe)}
+		write_stderr_fmt(arena, "lextool: cannot start {}\n", fargs[:])
+		return false
+	}
+	if exit_code != 0 {
+		fargs := [2]format.Value{format.value(exe), format.value(exit_code)}
+		write_stderr_fmt(arena, "lextool: {} failed with exit code {}\n", fargs[:])
+		return false
+	}
+	return true
+}
+
+// Runs `formula` capturing stdout (suppressing hex dumps from `formula code`)
+// while surfacing stderr on failure.
+run_formula_quiet :: proc(arena: ^memory.Arena, release: bool, tail: []string) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+
+	exe := resolve_formula_binary(arena)
+	args, ok := build_formula_args(arena, release, tail)
+	if !ok do return false
+
+	res, run_ok := os.run_process_capture(arena, exe, args)
+	if !run_ok {
+		fargs := [1]format.Value{format.value(exe)}
+		write_stderr_fmt(arena, "lextool: cannot start {}\n", fargs[:])
+		return false
+	}
+	if res.exit_code != 0 {
+		if len(res.stderr_bytes) > 0 {
+			write_stderr(transmute(string)res.stderr_bytes)
+		}
+		if len(res.stdout_bytes) > 0 {
+			write_stderr(transmute(string)res.stdout_bytes)
+		}
+		fargs := [2]format.Value{format.value(exe), format.value(res.exit_code)}
+		write_stderr_fmt(arena, "lextool: {} failed with exit code {}\n", fargs[:])
+		return false
+	}
+	return true
+}
+
+replace_all :: proc(arena: ^memory.Arena, text: string, old_sub: string, new_sub: string) -> string {
+	if len(old_sub) == 0 || len(text) < len(old_sub) {
+		return text
+	}
+	b := strings.builder_make(arena)
+	cursor := 0
+	for cursor < len(text) {
+		rel := strings.index_string(text[cursor:], old_sub)
+		if rel < 0 {
+			_ = strings.builder_append_string(&b, text[cursor:])
+			break
+		}
+		_ = strings.builder_append_string(&b, text[cursor:cursor + rel])
+		_ = strings.builder_append_string(&b, new_sub)
+		cursor += rel + len(old_sub)
+	}
+	return strings.builder_to_string(&b)
+}
+
+trim_right_byte :: proc "contextless" (text: string, ch: u8) -> string {
+	end := len(text)
+	for end > 0 && text[end - 1] == ch {
+		end -= 1
+	}
+	return text[:end]
+}
+
+split_lines :: proc(arena: ^memory.Arena, raw_text: string) -> []string {
+	text := replace_all(arena, raw_text, "\r\n", "\n")
+	lines := collections.array_make(arena, string)
+	start := 0
+	for index := 0; index < len(text); index += 1 {
+		if text[index] == '\n' {
+			_ = collections.array_append(&lines, text[start:index])
+			start = index + 1
+		}
+	}
+	if start < len(text) || len(text) == 0 {
+		_ = collections.array_append(&lines, text[start:])
+	}
+	return collections.array_slice(&lines)
+}
+
+count_byte :: proc "contextless" (text: string, target: u8) -> int {
+	total := 0
+	for ch in transmute([]u8)text {
+		if ch == target {
+			total += 1
+		}
+	}
+	return total
+}

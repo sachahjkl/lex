@@ -30,8 +30,9 @@ $ lex eval example.lex
 
 ```
 nix develop
-odin run tools/lextool -collection:lex=src -- build
-odin run tools/lextool -collection:lex=src -- test
+formula --collection lex=src --out build build tools/lextool/build.fm
+./build/lextool build --release
+./build/lextool test
 ```
 
 ## Documentation

@@ -1,0 +1,1032 @@
+module evaluator_suite
+
+import "formula:memory"
+import "formula:strings"
+import "formula:testing"
+import "lex:blake3"
+import "lex:evaluator"
+import declaration_eval "lex:output"
+import plans_recipes "lex:output"
+import lex_parser "lex:parser"
+
+@(private = "file")
+DECL_TEST_STACK :: 2 * 1024 * 1024
+
+// store(name, rights) takes its rights as one flag set, and one member alone
+// is a set of one (src/md/features/flag_sets.md). It refuses no rights, the
+// rights as more arguments, a number as the rights, and a right twice. A
+// flag set crosses no border of a declaration but as the rights of a store.
+declaration_store_takes_one_flag_set :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+	cfg := evaluator.Declaration_Config{stack_bytes = DECL_TEST_STACK}
+	refusals := [7]string{
+		"store(\"kiln\")",
+		"store(\"kiln\", .Read, .Write)",
+		"store(\"kiln\", 3)",
+		"store(\"kiln\", [.Read, .Write])",
+		"store(\"kiln\", .Read | .Read)",
+		"store(\"kiln\", .Read | 1)",
+		"store(\"kiln\", .Read || .Write)",
+	}
+	for text in refusals {
+		res := evaluator.declaration_evaluate(ws, text, "", cfg)
+		testing.expect(t, !res.ok && res.failure_kind == .Type_Error, text)
+	}
+	out_buffer: [256]u8
+	written, _ := evaluator.declaration_evaluate_to_buffer(ws, "{ rights = .Read | .Write }", "", cfg, out_buffer[:])
+	header, reader, header_refusal := declaration_eval.output_read_header(out_buffer[:written])
+	testing.expect(t, header_refusal == .None && header.status == .Ok)
+	rec_tag, _ := declaration_eval.output_read_tag(&reader)
+	rec_cnt, _ := declaration_eval.output_read_u32(&reader)
+	fld_name, _ := declaration_eval.output_read_string(&reader)
+	fs_tag, _ := declaration_eval.output_read_tag(&reader)
+	fs_cnt, _ := declaration_eval.output_read_u32(&reader)
+	testing.expect(t, rec_tag == .Record && rec_cnt == 1 && fld_name == "rights" && fs_tag == .Flag_Set && fs_cnt == 2)
+
+	Case :: struct {
+		text:   string,
+		rights: [2]string,
+		count:  int,
+	}
+	cases := [4]Case{
+		{"store(\"kiln\", .Read)", {"Read", ""}, 1},
+		{"store(\"kiln\", .Write | .Read)", {"Read", "Write"}, 2},
+		{"store(\"kiln\", .Read | .Write)", {"Read", "Write"}, 2},
+		{"let rights = .Read | .Write in store(\"kiln\", rights)", {"Read", "Write"}, 2},
+	}
+	for item in cases {
+		res := evaluator.declaration_evaluate(ws, item.text, "", cfg)
+		if !testing.expect(t, res.ok && res.value.kind == .Store_Ref, item.text) {
+			continue
+		}
+		rights := evaluator.list_items_of(&ws.evaluation, res.value)
+		testing.expect(t, len(rights) == item.count, item.text)
+		for index in 0 ..< min(len(rights), item.count) {
+			testing.expect_value(t, evaluator.member_name_of(&ws.evaluation, rights[index]), item.rights[index])
+		}
+	}
+}
+
+// Laziness proven: unforced fields with errors, effects, or unknown names
+// never fail evaluation of another field; lazy `with`, lazy `if`, lazy `let`,
+// and thunk memoization.
+declaration_laziness_is_strict :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+	cfg := evaluator.Declaration_Config{stack_bytes = DECL_TEST_STACK}
+
+	// Sibling field divides by zero: selecting .good returns 42 cleanly.
+	res := evaluator.declaration_evaluate(ws, "{ good = 42, bad = 1 / 0 }", "good", cfg)
+	testing.expect(t, res.ok)
+	testing.expect_value(t, res.value.kind, evaluator.Kind.Integer)
+	testing.expect_value(t, evaluator.value_integer(res.value), i64(42))
+
+	// Forcing .bad DOES fail with Division_By_Zero.
+	res = evaluator.declaration_evaluate(ws, "{ good = 42, bad = 1 / 0 }", "bad", cfg)
+	testing.expect(t, !res.ok)
+	testing.expect_value(t, res.failure_kind, declaration_eval.Failure_Kind.Division_By_Zero)
+
+	// Sibling field calls an effectful command: selecting .good never triggers it.
+	res = evaluator.declaration_evaluate(ws, "{ good = 7, bad = shutdown() }", "good", cfg)
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 7)
+
+	// Nested lexicon outputs: selecting outputs.tools does not force outputs.image.
+	res = evaluator.declaration_evaluate(ws, "lexicon {\n  outputs = {\n    tools = 100 + 23,\n    image = 1 / 0,\n  },\n}", "outputs.tools", cfg)
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 123)
+
+	// Lazy `with`: overriding a broken field never forces the overridden value.
+	res = evaluator.declaration_evaluate(ws, "({ a = 1, b = 1 / 0 } with { b = 99 }).b", "", cfg)
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 99)
+	res = evaluator.declaration_evaluate(ws, "({ a = 1, b = 1 / 0 } with { b = 99 }).a", "", cfg)
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 1)
+
+	// Strictly override-only `with`: an unknown patch field is refused eagerly
+	// without forcing any broken field in either record.
+	res = evaluator.declaration_evaluate(ws, "{ a = 1 / 0 } with { b = 2 }", "", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Field_Unknown && res.detail == "b")
+
+	// Lazy `if`: untaken branch is never forced.
+	res = evaluator.declaration_evaluate(ws, "if true then 11 else 1 / 0", "", cfg)
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 11)
+	res = evaluator.declaration_evaluate(ws, "if false then 1 / 0 else 22", "", cfg)
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 22)
+
+	// Lazy `let`: unused broken binding is never forced.
+	res = evaluator.declaration_evaluate(ws, "let boom = 1 / 0, ok = 55 in ok", "", cfg)
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 55)
+
+	// Memoization: forcing the same field a second time costs 0 additional steps.
+	res = evaluator.declaration_evaluate(ws, "{ x = 2 * 3 + 4, unused = 1 / 0 }", "", cfg)
+	testing.expect(t, res.ok)
+	v1, ok1 := evaluator.declaration_force_path(ws, res.value, "x")
+	testing.expect(t, ok1 && evaluator.value_integer(v1) == 10)
+	steps_after_first := ws.evaluation.steps
+	v2, ok2 := evaluator.declaration_force_path(ws, res.value, "x")
+	testing.expect(t, ok2 && evaluator.value_integer(v2) == 10)
+	testing.expect_value(t, ws.evaluation.steps, steps_after_first)
+}
+
+// Cycle detection: direct self-reference, mutual let cycle, 3-way cycle,
+// record field self-cycle, record field mutual cycle, and cross-file import cycle.
+declaration_cycle_detection :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+	cfg := evaluator.Declaration_Config{stack_bytes = DECL_TEST_STACK}
+
+	cycles := [5]string{
+		"let a = a in a",
+		"let a = b, b = a in a",
+		"let a = b, b = c, c = a in a",
+		"let r = { a = r.a } in r.a",
+		"let r = { a = r.b, b = r.a } in r.a",
+	}
+	for src in cycles {
+		res := evaluator.declaration_evaluate(ws, src, "", cfg)
+		testing.expect(t, !res.ok && res.failure_kind == .Cycle_Detected, src)
+	}
+
+	// Cross-file import cycle: a.lex imports b.lex which imports a.lex.
+	bundle_buf, ok_bb := memory.arena_allocate_bytes(arena, 2048, 8)
+	assert(ok_bb)
+	entries := [2]declaration_eval.Bundle_Input_Entry{
+		{kind = .File_Path, path = "a.lex", content = "import(\"b.lex\")"},
+		{kind = .File_Path, path = "b.lex", content = "import(\"a.lex\")"},
+	}
+	written, berr := declaration_eval.bundle_write(bundle_buf, entries[:])
+	testing.expect_value(t, berr, declaration_eval.Bundle_Refusal.None)
+	bundle_slice := bundle_buf[:written]
+	cfg.loader = evaluator.bundle_loader(&bundle_slice)
+
+	res := evaluator.declaration_evaluate(ws, "import(\"a.lex\")", "", cfg)
+	testing.expect(t, !res.ok)
+	testing.expect_value(t, res.failure_kind, declaration_eval.Failure_Kind.Cycle_Detected)
+
+	// Cross-declaration cycle: the lexicon of each tree is the other.
+	ha, ha_lit := hash_literal_of_arena(arena, "decl_a")
+	hb, hb_lit := hash_literal_of_arena(arena, "decl_b")
+	// Two trees keyed by words: content-addressed trees cannot name each
+	// other, and the evaluator stops such a source anyway.
+	cross := test_tree_source_make(arena)
+	fa := [1]Test_Tree_File{{path = "lexicon.lex", content = concat3(arena, "declaration(", hb_lit, ")")}}
+	fb := [1]Test_Tree_File{{path = "lexicon.lex", content = concat3(arena, "declaration(", ha_lit, ")")}}
+	_ = test_tree_put(cross, ha, fa[:])
+	_ = test_tree_put(cross, hb, fb[:])
+	cfg.loader = test_tree_loader(cross)
+
+	res = evaluator.declaration_evaluate(ws, concat3(arena, "declaration(", ha_lit, ")"), "", cfg)
+	testing.expect(t, !res.ok)
+	testing.expect_value(t, res.failure_kind, declaration_eval.Failure_Kind.Cycle_Detected)
+}
+
+// Strict bounds: step/fuel bound, recursion depth bound, stack bound, node
+// pool bound, parser nesting bound; and valid terminating recursion succeeds.
+declaration_bounds_and_recursion :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+
+	// Step/fuel bound stops infinite tail recursion cleanly in O(1) frame depth.
+	prof: evaluator.Evaluation_Profile
+	res := evaluator.declaration_evaluate(ws, "let loop = (n) => loop(n + 1) in loop(0)", "", {budget = 120, depth_limit = 500, stack_bytes = DECL_TEST_STACK, profile = &prof})
+	testing.expect(t, !res.ok)
+	testing.expect_value(t, res.failure_kind, declaration_eval.Failure_Kind.Step_Bound_Reached)
+	testing.expect(t, res.steps_taken <= 120)
+	testing.expect(t, prof.max_frame_depth <= 4)
+
+	// Depth bound stops deep non-tail recursion cleanly.
+	res = evaluator.declaration_evaluate(ws, "let down = (n) => 1 + down(n + 1) in down(0)", "", {budget = 100_000, depth_limit = 24, stack_bytes = DECL_TEST_STACK})
+	testing.expect(t, !res.ok)
+	testing.expect_value(t, res.failure_kind, declaration_eval.Failure_Kind.Depth_Bound_Reached)
+
+	// Deep tail recursion (50,000 calls) succeeds in O(1) VM frames.
+	prof = {}
+	res = evaluator.declaration_evaluate(ws, "let sum = (n, acc) => if n = 0 then acc else sum(n - 1, acc + n) in sum(50000, 0)", "", {stack_bytes = DECL_TEST_STACK, profile = &prof})
+	testing.expect(t, res.ok && res.value.kind == .Integer && evaluator.value_integer(res.value) == 1250025000, "tail recursion failed")
+	testing.expect(t, prof.tail_calls_total >= 49999)
+	testing.expect(t, prof.max_frame_depth <= 4)
+
+	// Deep non-tail recursion (1,000 calls) succeeds on arena-backed VM frames.
+	res = evaluator.declaration_evaluate(ws, "let walk = (d) => if d = 0 then 1 else 1 + walk(d - 1) in walk(1000)", "", {stack_bytes = DECL_TEST_STACK})
+	testing.expect(t, res.ok && res.value.kind == .Integer && evaluator.value_integer(res.value) == 1001, "non-tail recursion failed")
+
+	// Exponential DAG DoS in canonical serialization hits Step_Bound_Reached.
+	dag_src := `let
+  a = [1, 1], b = [a, a], c = [b, b], d = [c, c], e = [d, d],
+  f = [e, e], g = [f, f], h = [g, g], i = [h, h], j = [i, i],
+  k = [j, j], l = [k, k], m = [l, l], n = [m, m], o = [n, n],
+  p = [o, o], q = [p, p], r = [q, q], s = [r, r], t = [s, s]
+in t`
+	dag_out, ok_do := memory.arena_allocate_bytes(arena, 64 * 1024, 8)
+	assert(ok_do)
+	dag_len, dag_ok := evaluator.declaration_evaluate_to_buffer(ws, dag_src, "", {budget = 10_000, stack_bytes = DECL_TEST_STACK}, dag_out)
+	testing.expect(t, dag_ok && dag_len >= declaration_eval.OUTPUT_HEADER_BYTES)
+	dag_hdr, _, dag_hdr_err := declaration_eval.output_read_header(dag_out[:dag_len])
+	testing.expect(t, dag_hdr_err == .None && dag_hdr.status == .Refused && dag_hdr.failure_kind == .Step_Bound_Reached)
+
+	// Node pool bound refuses cleanly.
+	res = evaluator.declaration_evaluate(ws, "{ a = 1, b = 2, c = 3, d = 4 }", "", {node_limit = 4, stack_bytes = DECL_TEST_STACK})
+	testing.expect(t, !res.ok)
+	testing.expect_value(t, res.failure_kind, declaration_eval.Failure_Kind.Pool_Exhausted)
+
+	// Hostile deeply nested parser input stops cleanly at Depth_Bound_Reached.
+	deep := concat3(arena, repeat_str(arena, "(", 300), "1", repeat_str(arena, ")", 300))
+	res = evaluator.declaration_evaluate(ws, deep, "", {stack_bytes = DECL_TEST_STACK})
+	testing.expect(t, !res.ok)
+	testing.expect_value(t, res.failure_kind, declaration_eval.Failure_Kind.Depth_Bound_Reached)
+
+	// Terminating recursion with conditional succeeds.
+	res = evaluator.declaration_evaluate(ws, "let fact = (n) => if n <= 1 then 1 else n * fact(n - 1) in fact(6)", "", {stack_bytes = DECL_TEST_STACK})
+	testing.expect(t, res.ok && res.value.kind == .Integer && evaluator.value_integer(res.value) == 720)
+}
+
+// Refused side effects, unknown commands, hostile import paths, and bad types.
+declaration_refuses_effects_and_hostile_imports :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+	cfg := evaluator.Declaration_Config{stack_bytes = DECL_TEST_STACK}
+
+	effects := [7]string{
+		"shutdown()",
+		"start(\"life\")",
+		"plans.apply({ a = 1 })",
+		"recipes.build(1)",
+		"lexicons.update(1)",
+		"collector.verify(\"server.log\")",
+		"exit()",
+	}
+	for src in effects {
+		res := evaluator.declaration_evaluate(ws, src, "", cfg)
+		testing.expect(t, !res.ok && res.failure_kind == .Effect_Refused, src)
+	}
+
+	res := evaluator.declaration_evaluate(ws, "unknown_external_cmd(1)", "", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Unknown_Command)
+
+	bad_imports := [6]string{
+		"import(\"../secret.lex\")",
+		"import(\"a/../b.lex\")",
+		"import(\"/etc/passwd.lex\")",
+		"import(\"./pins.lex\")",
+		"import(\"pins.txt\")",
+		"import(\"\")",
+	}
+	for src in bad_imports {
+		res = evaluator.declaration_evaluate(ws, src, "", cfg)
+		testing.expect(t, !res.ok && res.failure_kind == .Import_Path_Refused, src)
+	}
+
+	res = evaluator.declaration_evaluate(ws, "import(\"missing.lex\")", "", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Import_Not_Found)
+
+	res = evaluator.declaration_evaluate(ws, "if 1 then 2 else 3", "", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Type_Error)
+
+	res = evaluator.declaration_evaluate(ws, "filter([1, 2], (x) => x)", "", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Type_Error)
+}
+
+// Multi-line map, filter, |>, comparisons, and string concatenation.
+declaration_map_filter_pipe_and_comparisons :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+	cfg := evaluator.Declaration_Config{stack_bytes = DECL_TEST_STACK}
+
+	source := `// Filter and map over a list using multi-line pipe.
+let
+  nums = [1, 2, 3, 4, 5, 6],
+  big = nums
+    |> filter((x) => x > 2)
+    |> map((x) => x * 10),
+in {
+  values = big,
+  greeting = "hello" + " " + "modus",
+  equal_check = 10 = 10,
+  diff_check = "a" != "b",
+}
+`
+	res := evaluator.declaration_evaluate(ws, source, "values", cfg)
+	testing.expect(t, res.ok && res.value.kind == .List)
+	items := evaluator.list_items_of(&ws.evaluation, res.value)
+	testing.expect_value(t, len(items), 4)
+	if len(items) == 4 {
+		testing.expect_value(t, evaluator.value_integer(items[0]), i64(30))
+		testing.expect_value(t, evaluator.value_integer(items[1]), i64(40))
+		testing.expect_value(t, evaluator.value_integer(items[2]), i64(50))
+		testing.expect_value(t, evaluator.value_integer(items[3]), i64(60))
+	}
+
+	res = evaluator.declaration_evaluate(ws, source, "greeting", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Text && evaluator.value_text(&ws.evaluation, res.value) == "hello modus")
+	res = evaluator.declaration_evaluate(ws, source, "equal_check", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Boolean && evaluator.value_boolean(res.value))
+	res = evaluator.declaration_evaluate(ws, source, "diff_check", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Boolean && evaluator.value_boolean(res.value))
+}
+
+// End-to-end real pins.lex, lexicon.lex, and plan.lex evaluation +
+// deterministic canonical serialization & contract validation.
+declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+
+	here_hash, _ := hash_literal_of_arena(arena, "kernel-source-tree-v1")
+	odin_hash, odin_lit := hash_literal_of_arena(arena, "module-odin-compiler")
+	nasm_hash, nasm_lit := hash_literal_of_arena(arena, "module-nasm")
+	wren_decl_hash, wren_decl_lit := hash_literal_of_arena(arena, "wren-declaration-tree")
+	tool_tree_hash, tool_tree_lit := hash_literal_of_arena(arena, "tool-tree")
+	gt_tree_hash, gt_tree_lit := hash_literal_of_arena(arena, "gt-tree")
+
+	pins_parts := [15]string{
+		"// Pinned declaration inputs.\n",
+		"{\n",
+		"  gt = {\n",
+		"    address = \"https://github.com/sachahjkl/gui_toolkit\",\n",
+		"    branch = \"main\",\n",
+		"    commit = \"a2fced8cfaca4c44b980fabed8702575b2a9558e\",\n",
+		"    tree = ", gt_tree_lit, ",\n",
+		"  },\n",
+		"  tool = {\n",
+		"    address = \"https://example.invalid/tool\",\n",
+		"    branch = \"main\",\n",
+		"    commit = \"a1b2c3\",\n",
+		"    tree = ",
+	}
+	pins_source := concat3(arena, concat_parts(arena, pins_parts[:]), tool_tree_lit, ",\n  },\n}\n")
+
+	wren_source := concat3(arena, "lexicon {\n  outputs = {\n    lib = module(", nasm_lit, "),\n    broken = 1 / 0,\n  },\n}\n")
+
+	toolset_parts := [9]string{
+		"{\n",
+		"  odin = {\n",
+		"    builder = module(", odin_lit, "),\n",
+		"    module = (src_path) => recipe(module(", odin_lit, "), { path = src_path }),\n",
+		"  },\n  nasm = module(",
+	}
+	toolset_source := concat3(arena, concat_parts(arena, toolset_parts[:]), nasm_lit, "),\n}\n")
+
+	lexicon_parts := [26]string{
+		"// Real lexicon.lex declaration.\n",
+		"let\n",
+		"  pins = import(\"pins.lex\"),\n",
+		"  wren = declaration(", wren_decl_lit, "),\n",
+		"in\n",
+		"lexicon {\n",
+		"  source = here(),\n",
+		"  inputs = {\n",
+		"    modus = toolset,\n",
+		"    gt = github(\"sachahjkl/gui_toolkit\", branch = \"main\"),\n",
+		"    tool = git(\"https://example.invalid/tool\", branch = \"main\"),\n",
+		"    pinned_gt_tree = pins.gt.tree,\n",
+		"    pinned_tool_tree = pins.tool.tree,\n",
+		"  },\n",
+		"  outputs = {\n",
+		"    default = toolset.odin.module(\"src/modules/server\"),\n",
+		"    tools = toolset.odin.module(\"tools/modustool\"),\n",
+		"    wren_lib = wren.lib,\n",
+		"    unused_broken = 1 / 0,\n",
+		"  },\n",
+		"  development = {\n",
+		"    modules = [toolset.odin.builder, toolset.nasm],\n",
+		"    stores = [store(\"kernel\", .Read | .Write)],\n",
+		"  },\n}\n",
+	}
+	lexicon_source := concat_parts(arena, lexicon_parts[:])
+
+	plan_parts := [10]string{
+		"// Real system plan.lex declaration.\n",
+		"let\n",
+		"  custom_toolset = toolset with { nasm = module(", odin_lit, ") },\n",
+		"in\n",
+		"plan {\n",
+		"  substitution = { mode = .Verify },\n",
+		"  modules = [custom_toolset.nasm, module(", nasm_lit,
+	}
+	plan_source := concat2(arena, concat_parts(arena, plan_parts[:]), ")],\n  settings = { font = .spleen, keyboard_layout = .french },\n}\n")
+
+	// Pack pins.lex and wren declaration into a read-only contract bundle.
+	bundle_buf, ok_bb := memory.arena_allocate_bytes(arena, 8192, 8)
+	assert(ok_bb)
+	entries := [1]declaration_eval.Bundle_Input_Entry{
+		{kind = .File_Path, path = "pins.lex", content = pins_source},
+	}
+	b_written, b_err := declaration_eval.bundle_write(bundle_buf, entries[:], true, here_hash)
+	testing.expect_value(t, b_err, declaration_eval.Bundle_Refusal.None)
+	testing.expect_value(t, declaration_eval.bundle_validate(bundle_buf[:b_written]), declaration_eval.Bundle_Refusal.None)
+	wren_tree := test_tree_source_make(arena)
+	wren_tree.bundle = bundle_buf[:b_written]
+	wren_files := [1]Test_Tree_File{{path = "lexicon.lex", content = wren_source}}
+	_ = test_tree_put(wren_tree, wren_decl_hash, wren_files[:])
+
+	bindings := [1]evaluator.Declaration_Binding{
+		{name = "toolset", kind = .Lex_Source, source = toolset_source},
+	}
+	cfg := evaluator.Declaration_Config{
+		loader      = test_tree_loader(wren_tree),
+		bindings    = bindings[:],
+		has_here    = true,
+		here_hash   = here_hash,
+		stack_bytes = DECL_TEST_STACK,
+	}
+
+	// 1. Evaluate pins.lex directly and validate canonical output.
+	out_buf, ok_ob := memory.arena_allocate_bytes(arena, 8192, 8)
+	assert(ok_ob)
+	pins_len, pins_ok := evaluator.declaration_evaluate_to_buffer(ws, pins_source, "", cfg, out_buf)
+	testing.expect(t, pins_ok)
+	pins_hdr, pins_val_err := declaration_eval.output_validate(out_buf[:pins_len])
+	testing.expect_value(t, pins_val_err, declaration_eval.Output_Refusal.None)
+	testing.expect_value(t, pins_hdr.status, declaration_eval.Output_Status.Ok)
+
+	// Verify pins.gt.tree and pins.tool.tree match exact hashes.
+	r_gt := evaluator.declaration_evaluate(ws, pins_source, "gt.tree", cfg)
+	testing.expect(t, r_gt.ok && r_gt.value.kind == .Hash)
+	got_gt, _ := evaluator.hash_of(&ws.evaluation, r_gt.value)
+	testing.expect_value(t, got_gt, gt_tree_hash)
+
+	r_tool := evaluator.declaration_evaluate(ws, pins_source, "tool.tree", cfg)
+	testing.expect(t, r_tool.ok && r_tool.value.kind == .Hash)
+	got_tool, _ := evaluator.hash_of(&ws.evaluation, r_tool.value)
+	testing.expect_value(t, got_tool, tool_tree_hash)
+
+	// 2. Evaluate lexicon.lex lazily: select outputs.tools, outputs.wren_lib,
+	// inputs.gt, development — NEVER triggering outputs.unused_broken or wren.broken!
+	tools_len, tools_ok := evaluator.declaration_evaluate_to_buffer(ws, lexicon_source, "outputs.tools", cfg, out_buf)
+	testing.expect(t, tools_ok)
+	tools_hdr, tools_err := declaration_eval.output_validate(out_buf[:tools_len])
+	testing.expect_value(t, tools_err, declaration_eval.Output_Refusal.None)
+	testing.expect_value(t, tools_hdr.status, declaration_eval.Output_Status.Ok)
+	testing.expect_value(t, out_buf[declaration_eval.OUTPUT_HEADER_BYTES], u8(declaration_eval.Value_Tag.Recipe_Ref))
+
+	wren_res := evaluator.declaration_evaluate(ws, lexicon_source, "outputs.wren_lib", cfg)
+	testing.expect(t, wren_res.ok && wren_res.value.kind == .Module_Ref)
+	wren_mod_hash, _ := evaluator.hash_of(&ws.evaluation, wren_res.value)
+	testing.expect_value(t, wren_mod_hash, nasm_hash)
+
+	gt_source := evaluator.declaration_evaluate(ws, lexicon_source, "inputs.gt.kind", cfg)
+	testing.expect(t, gt_source.ok && gt_source.value.kind == .Text && evaluator.value_text(&ws.evaluation, gt_source.value) == "github")
+
+	development_len, development_ok := evaluator.declaration_evaluate_to_buffer(ws, lexicon_source, "development", cfg, out_buf)
+	testing.expect(t, development_ok)
+	development_hdr, development_err := declaration_eval.output_validate(out_buf[:development_len])
+	testing.expect_value(t, development_err, declaration_eval.Output_Refusal.None)
+	testing.expect_value(t, development_hdr.status, declaration_eval.Output_Status.Ok)
+
+	src_res := evaluator.declaration_evaluate(ws, lexicon_source, "source", cfg)
+	// here() is a tree, an input that names its kind.
+	testing.expect(t, src_res.ok && src_res.value.kind == .Tree_Ref)
+	got_src, _ := evaluator.hash_of(&ws.evaluation, src_res.value)
+	testing.expect_value(t, got_src, here_hash)
+
+	// 3. Evaluate plan.lex whole and validate canonical output.
+	plan_len, plan_ok := evaluator.declaration_evaluate_to_buffer(ws, plan_source, "", cfg, out_buf)
+	testing.expect(t, plan_ok)
+	plan_hdr, plan_err := declaration_eval.output_validate(out_buf[:plan_len])
+	testing.expect_value(t, plan_err, declaration_eval.Output_Refusal.None)
+	testing.expect_value(t, plan_hdr.status, declaration_eval.Output_Status.Ok)
+	testing.expect_value(t, out_buf[declaration_eval.OUTPUT_HEADER_BYTES], u8(declaration_eval.Value_Tag.Plan))
+
+	// Check that `with` overrode `nasm` to `odin_hash` in plan.modules[0].
+	plan_mods := evaluator.declaration_evaluate(ws, plan_source, "modules", cfg)
+	testing.expect(t, plan_mods.ok && plan_mods.value.kind == .List, "the modules of the plan")
+	mod_items := evaluator.list_items_of(&ws.evaluation, plan_mods.value)
+	testing.expect_value(t, len(mod_items), 2)
+	if len(mod_items) == 2 {
+		m0, _ := evaluator.hash_of(&ws.evaluation, mod_items[0])
+		m1, _ := evaluator.hash_of(&ws.evaluation, mod_items[1])
+		testing.expect_value(t, m0, odin_hash)
+		testing.expect_value(t, m1, nasm_hash)
+	}
+
+	// 4. Canonical determinism: different field orders produce byte-identical output!
+	out_a, ok_a_buf := memory.arena_allocate_bytes(arena, 512, 8)
+	out_b, ok_b_buf := memory.arena_allocate_bytes(arena, 512, 8)
+	assert(ok_a_buf && ok_b_buf)
+	len_a, ok_a := evaluator.declaration_evaluate_to_buffer(ws, "{ b = 2, a = 1, c = 3 }", "", cfg, out_a)
+	len_b, ok_b := evaluator.declaration_evaluate_to_buffer(ws, "{ c = 3, a = 1, b = 2 }", "", cfg, out_b)
+	testing.expect(t, ok_a && ok_b && len_a == len_b)
+	testing.expect_value(t, blake3.hash(out_a[declaration_eval.OUTPUT_HEADER_BYTES:len_a]), blake3.hash(out_b[declaration_eval.OUTPUT_HEADER_BYTES:len_b]))
+}
+
+// declaration takes a tree: declaration(here()) reads the lexicon of the
+// source tree, and its value is the outputs of that lexicon. A module file
+// and a text name no tree, and are refused.
+a_declaration_is_read_from_a_tree :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+	here_hash, _ := hash_literal_of_arena(arena, "the source tree of a lexicon")
+	_, module_lit := hash_literal_of_arena(arena, "a module file")
+	declaration_source := "lexicon {\n  outputs = {\n    name = \"kernel\",\n  },\n}\n"
+	source := test_tree_source_make(arena)
+	files := [1]Test_Tree_File{{path = "lexicon.lex", content = declaration_source}}
+	_ = test_tree_put(source, here_hash, files[:])
+	cfg := evaluator.Declaration_Config{loader = test_tree_loader(source), has_here = true, here_hash = here_hash, stack_bytes = DECL_TEST_STACK}
+
+	res := evaluator.declaration_evaluate(ws, concat3(arena, "declaration(module(", module_lit, ")).name"), "", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Type_Error && res.detail == "declaration", "a module file is no declaration")
+	res = evaluator.declaration_evaluate(ws, "declaration(\"kernel\").name", "", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Type_Error && res.detail == "declaration", "a text is no declaration")
+
+	res = evaluator.declaration_evaluate(ws, "declaration(here()).name", "", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Text && evaluator.value_text(&ws.evaluation, res.value) == "kernel", "declaration(here()) reads the source tree")
+}
+
+// A refusal of the conversion of a recipe is the failure Recipe_Refused,
+// with the words of that refusal: a bare hash in the arguments, a tree
+// below the first level, a source_date that is a text. A builder given by
+// a bare hash is a type error of recipe.
+a_refused_recipe_says_why :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+	here_hash, here_lit := hash_literal_of_arena(arena, "collatz source")
+	_, builder_lit := hash_literal_of_arena(arena, "the C builder")
+	cfg := evaluator.Declaration_Config{has_here = true, here_hash = here_hash, stack_bytes = DECL_TEST_STACK}
+	Case :: struct {
+		arguments: string,
+		refusal:   plans_recipes.Recipe_Refusal,
+	}
+	cases := [3]Case{
+		{concat3(arena, "{ source = ", here_lit, " }"), .Untyped_Hash},
+		{"{ deep = { source = here() } }", .Nested_Input},
+		{"{ source = here(), source_date = \"today\" }", .Unsupported_Argument},
+	}
+	for item in cases {
+		source := concat5(arena, "recipe(module(", builder_lit, "), ", item.arguments, ")")
+		res := evaluator.declaration_evaluate(ws, source, "", cfg)
+		testing.expect(t, !res.ok && res.failure_kind == .Recipe_Refused, item.arguments)
+		testing.expect_value(t, res.detail, plans_recipes.recipe_refusal_words(item.refusal))
+	}
+	res := evaluator.declaration_evaluate(ws, concat3(arena, "recipe(", builder_lit, ", { source = here() })"), "", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Type_Error && res.detail == "recipe", "a builder by a bare hash is refused")
+}
+
+@(private = "file")
+make_largest_recipe_source :: proc(arena: ^memory.Arena, builder_lit: string, text_bytes: int) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "recipe(module(")
+	_ = strings.builder_append_string(&b, builder_lit)
+	_ = strings.builder_append_string(&b, "), {\n")
+	name: [plans_recipes.MAX_ENTRY_NAME_BYTES]u8
+	for index in 0 ..< plans_recipes.MAX_RECIPE_INPUTS {
+		for i in 0 ..< len(name) {
+			name[i] = 'n'
+		}
+		name[0] = 'a' + u8(index / 26)
+		name[1] = 'a' + u8(index % 26)
+		name_str := string(name[:])
+		_, module_lit := hash_literal_of_arena(arena, name_str)
+		_ = strings.builder_append_string(&b, "  ")
+		_ = strings.builder_append_string(&b, name_str)
+		_ = strings.builder_append_string(&b, " = module(")
+		_ = strings.builder_append_string(&b, module_lit)
+		_ = strings.builder_append_string(&b, "),\n")
+	}
+	_ = strings.builder_append_string(&b, "  t = \"")
+	for _ in 0 ..< text_bytes {
+		_ = strings.builder_append_byte(&b, 'x')
+	}
+	_ = strings.builder_append_string(&b, "\",\n})\n")
+	return strings.builder_to_string(&b)
+}
+
+// The buffer of the written arguments holds the largest recipe that
+// converts: MAX_RECIPE_INPUTS module files under names of the largest
+// length, and argument bytes of exactly MAX_RECIPE_ARG_BYTES. One more byte
+// of the text is refused with the words of a recipe too large, not as a
+// fault of a pool.
+the_largest_recipe_fits_its_written_arguments :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+	_, builder_lit := hash_literal_of_arena(arena, "the C builder")
+	// The record of the other fields: its head (5 bytes), the name "t" (5),
+	// the tag (1) and the length of the text (4), then the text.
+	text_bytes := plans_recipes.MAX_RECIPE_ARG_BYTES - 15
+	// The source holds the text of the largest arguments and the lines of
+	// each input: past the bound of a declaration file, which a caller
+	// raises with text_bytes_most.
+	cfg := evaluator.Declaration_Config{stack_bytes = DECL_TEST_STACK, text_bytes_most = 256 * 1024}
+	res := evaluator.declaration_evaluate(ws, make_largest_recipe_source(arena, builder_lit, text_bytes), "", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Recipe_Ref, "the largest recipe converts")
+	testing.expect_value(t, ws.recipe_spec.input_count, u32(plans_recipes.MAX_RECIPE_INPUTS))
+	testing.expect_value(t, ws.recipe_spec.arguments_length, u32(plans_recipes.MAX_RECIPE_ARG_BYTES))
+
+	res = evaluator.declaration_evaluate(ws, make_largest_recipe_source(arena, builder_lit, text_bytes + 1), "", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Recipe_Refused, "one more byte is refused")
+	testing.expect_value(t, res.detail, plans_recipes.recipe_refusal_words(.Arguments_Too_Large))
+}
+
+@(private = "file")
+append_numbered_fields :: proc(builder: ^strings.String_Builder, prefix: string, count: int) {
+	for index in 0 ..< count {
+		_ = strings.builder_append_string(builder, prefix)
+		_ = strings.builder_append_int(builder, i64(index))
+		_ = strings.builder_append_string(builder, " = ")
+		_ = strings.builder_append_int(builder, i64(index))
+		_ = strings.builder_append_string(builder, ",\n")
+	}
+}
+
+@(private = "file")
+eval_and_serialize_failure :: proc(arena: ^memory.Arena, ws: ^evaluator.Declaration_Workspace, source: string, cfg: evaluator.Declaration_Config) -> declaration_eval.Failure_Kind {
+	res := evaluator.declaration_evaluate(ws, source, "", cfg)
+	if !res.ok {
+		return res.failure_kind
+	}
+	output, ok_out := memory.arena_allocate_bytes(arena, 1024 * 1024, 8)
+	assert(ok_out)
+	_, failure := evaluator.declaration_serialize_value(ws, res.value, output)
+	return failure
+}
+
+// Records larger than 1,024 fields and deeply nested large records serialize
+// cleanly in canonical UTF-8 key order without hitting static field or name
+// pool caps.
+a_record_has_the_most_fields_and_the_pool_the_most_names :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena, 2)
+	cfg := evaluator.Declaration_Config{stack_bytes = DECL_TEST_STACK, text_bytes_most = 256 * 1024}
+	counts := [2]int{evaluator.DECLARATION_RECORD_FIELDS_LIMIT, evaluator.DECLARATION_RECORD_FIELDS_LIMIT + 500}
+	for count in counts {
+		mark := memory.arena_mark(arena)
+		builder := strings.builder_make(arena)
+		_ = strings.builder_append_string(&builder, "{\n")
+		append_numbered_fields(&builder, "f", count)
+		_ = strings.builder_append_string(&builder, "}\n")
+		failure := eval_and_serialize_failure(arena, ws, strings.builder_to_string(&builder), cfg)
+		testing.expect(t, failure == .None, "large record serialize")
+		memory.arena_reset(arena, mark)
+	}
+	// Three nested large records succeed with zero static 2048-name cap.
+	builder := strings.builder_make(arena)
+	_ = strings.builder_append_string(&builder, "{\n")
+	append_numbered_fields(&builder, "outer", evaluator.DECLARATION_RECORD_FIELDS_LIMIT - 1)
+	_ = strings.builder_append_string(&builder, "inner = {\n")
+	append_numbered_fields(&builder, "f", evaluator.DECLARATION_RECORD_FIELDS_LIMIT - 1)
+	_ = strings.builder_append_string(&builder, "last = { x = 1 },\n")
+	_ = strings.builder_append_string(&builder, "},\n}\n")
+	failure := eval_and_serialize_failure(arena, ws, strings.builder_to_string(&builder), cfg)
+	testing.expect(t, failure == .None, "three nested large records")
+}
+
+// A file past the share of text of the scale 0: refused there for its node
+// pool, with the pool named, then evaluated whole at the scale that
+// declaration_scale_after gives. The scales at their edges, and a memory
+// too short or off its alignment, which no workspace takes.
+a_declaration_file_past_64_kib_takes_a_larger_scale :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	testing.expect_value(t, evaluator.declaration_scale_of_text(0), uint(0))
+	testing.expect_value(t, evaluator.declaration_scale_of_text(evaluator.DECLARATION_UNIT_TEXT_BYTES), uint(0))
+	testing.expect_value(t, evaluator.declaration_scale_of_text(evaluator.DECLARATION_UNIT_TEXT_BYTES + 1), uint(1))
+	testing.expect_value(t, evaluator.declaration_scale_of_text(lex_parser.DECLARATION_TEXT_BYTES_MOST), uint(evaluator.DECLARATION_SCALE_MOST))
+	testing.expect_value(t, evaluator.declaration_scale_of_text(max(u64)), uint(evaluator.DECLARATION_SCALE_MOST))
+	testing.expect_value(t, evaluator.declaration_pools_of_scale(1), evaluator.Declaration_Pools{nodes = 2 * evaluator.DECLARATION_NODE_POOL, text_bytes = 2 * evaluator.DECLARATION_TEXT_ARENA})
+
+	// A list of small records: about 8 nodes for each 20 bytes, so a file of
+	// 80 KiB passes the node pool of the scale 0.
+	builder := strings.builder_make(arena)
+	_ = strings.builder_append_string(&builder, "{ items = [\n")
+	count := 0
+	for builder.length < 80 * 1024 {
+		_ = strings.builder_append_string(&builder, "  { a = ")
+		_ = strings.builder_append_int(&builder, i64(count))
+		_ = strings.builder_append_string(&builder, ", b = ")
+		_ = strings.builder_append_int(&builder, i64(count + 1))
+		_ = strings.builder_append_string(&builder, " },\n")
+		count += 1
+	}
+	_ = strings.builder_append_string(&builder, "], n = 7 }\n")
+	source := strings.builder_to_string(&builder)
+	cfg := evaluator.Declaration_Config{stack_bytes = DECL_TEST_STACK, text_bytes_most = lex_parser.DECLARATION_TEXT_BYTES_MOST}
+	scale := uint(0)
+	small := workspace_make_scaled(arena, scale)
+	res := evaluator.declaration_evaluate(small, source, "n", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Pool_Exhausted, "the scale 0 runs out")
+	testing.expect_value(t, small.exhausted, evaluator.Declaration_Pool.Nodes)
+	next, larger := evaluator.declaration_scale_after(small, scale)
+	testing.expect(t, larger && next == 1)
+	for {
+		ws := workspace_make_scaled(arena, next)
+		res = evaluator.declaration_evaluate(ws, source, "n", cfg)
+		if res.ok {
+			break
+		}
+		next, larger = evaluator.declaration_scale_after(ws, next)
+		if !testing.expect(t, larger, "no scale holds the file") {
+			return
+		}
+	}
+	testing.expect(t, res.value.kind == .Integer && evaluator.value_integer(res.value) == 7)
+	_, larger = evaluator.declaration_scale_after(small, evaluator.DECLARATION_SCALE_MOST)
+	testing.expect(t, !larger)
+
+	// A refusal that no pool of the scale makes gives no larger scale.
+	ws := workspace_make_scaled(arena)
+	res = evaluator.declaration_evaluate(ws, "{ a = ", "", cfg)
+	testing.expect(t, !res.ok)
+	_, larger = evaluator.declaration_scale_after(ws, 0)
+	testing.expect(t, !larger)
+
+	// No workspace on a memory one byte short, or off the alignment.
+	pools := evaluator.declaration_pools_of_scale(0)
+	need := evaluator.declaration_workspace_bytes(pools)
+	mem_bytes, ok_m := memory.arena_allocate_bytes(arena, need + 64, 64)
+	assert(ok_m)
+	other, ok_o := memory.arena_allocate(arena, evaluator.Declaration_Workspace)
+	assert(ok_o)
+	testing.expect(t, !evaluator.declaration_workspace_carve(other, mem_bytes[:need - 1], pools))
+	testing.expect(t, !evaluator.declaration_workspace_carve(other, mem_bytes[1:], pools))
+	testing.expect(t, other.nodes == nil && other.vm_pools.text_arena == nil)
+	testing.expect(t, evaluator.declaration_workspace_carve(other, mem_bytes, pools))
+}
+
+@(private = "file")
+make_shape_rec_src :: proc(arena: ^memory.Arena, count: int, query_field: string) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "let r = {\n")
+	for i in 0 ..< count {
+		_ = strings.builder_append_string(&b, "  f_")
+		builder_append_padded_int(&b, i, 4)
+		_ = strings.builder_append_string(&b, " = ")
+		_ = strings.builder_append_int(&b, i64(i * 10 + 1))
+		_ = strings.builder_append_string(&b, ",\n")
+	}
+	_ = strings.builder_append_string(&b, "  broken = 1 / 0,\n} in r.")
+	_ = strings.builder_append_string(&b, query_field)
+	_ = strings.builder_append_string(&b, "\n")
+	return strings.builder_to_string(&b)
+}
+
+// Per-shape Slice_Hash_Index boundary and overlay compaction tests (L3):
+// - <= 16 fields: direct Sym_Id scan, no hash index built.
+// - 17 fields (one past SHAPE_HASH_INDEX_THRESHOLD): hash index built and hit.
+// - 1024 fields + 20 chained overlays (crossing OVERLAY_COMPACT_THRESHOLD):
+//   compacts without forcing broken sibling fields; miss returns Field_Unknown.
+declaration_shape_hash_index_and_overlay_compaction :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena, 2)
+	prof: evaluator.Evaluation_Profile
+
+	// 15 + 1 = 16 fields (at inline threshold): no hash index built.
+	res := evaluator.declaration_evaluate(ws, make_shape_rec_src(arena, 15, "f_0014"), "", {stack_bytes = DECL_TEST_STACK, profile = &prof})
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 141)
+	testing.expect_value(t, prof.shape_indices_built, u64(0))
+	testing.expect_value(t, prof.shape_hash_lookups, u64(0))
+
+	// 16 + 1 = 17 fields (one past threshold): per-shape Slice_Hash_Index built and hit.
+	prof = {}
+	res = evaluator.declaration_evaluate(ws, make_shape_rec_src(arena, 16, "f_0015"), "", {stack_bytes = DECL_TEST_STACK, profile = &prof})
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 151)
+	testing.expect_value(t, prof.shape_indices_built, u64(1))
+	testing.expect(t, prof.shape_hash_lookups >= 1)
+
+	// Missing field on indexed >16-field shape returns Field_Unknown cleanly.
+	prof = {}
+	res = evaluator.declaration_evaluate(ws, make_shape_rec_src(arena, 32, "no_such_field"), "", {stack_bytes = DECL_TEST_STACK, profile = &prof})
+	testing.expect(t, !res.ok && res.failure_kind == .Field_Unknown && res.detail == "no_such_field")
+	testing.expect(t, prof.shape_indices_built >= 1)
+
+	// 20 chained overlays over a 64-field record containing a broken field:
+	// crosses OVERLAY_COMPACT_THRESHOLD (16) and compacts without forcing broken!
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "let r0 = {\n  broken = 1 / 0,\n")
+	for i in 0 ..< 64 {
+		_ = strings.builder_append_string(&b, "  k_")
+		builder_append_padded_int(&b, i, 2)
+		_ = strings.builder_append_string(&b, " = ")
+		_ = strings.builder_append_int(&b, i64(i))
+		_ = strings.builder_append_string(&b, ",\n")
+	}
+	_ = strings.builder_append_string(&b, "},\n")
+	for ov in 1 ..= 20 {
+		_ = strings.builder_append_string(&b, "  r")
+		_ = strings.builder_append_int(&b, i64(ov))
+		_ = strings.builder_append_string(&b, " = r")
+		_ = strings.builder_append_int(&b, i64(ov - 1))
+		_ = strings.builder_append_string(&b, " with { k_")
+		builder_append_padded_int(&b, ov % 64, 2)
+		_ = strings.builder_append_string(&b, " = ")
+		_ = strings.builder_append_int(&b, i64(ov * 100))
+		_ = strings.builder_append_string(&b, " },\n")
+	}
+	_ = strings.builder_append_string(&b, "in r20.k_01 + r20.k_20 + r20.k_60\n")
+	prof = {}
+	res = evaluator.declaration_evaluate(ws, strings.builder_to_string(&b), "", {stack_bytes = DECL_TEST_STACK, profile = &prof})
+	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 100 + 2000 + 60, "overlay compact failed")
+	testing.expect(t, prof.overlay_compacts >= 1)
+	testing.expect(t, prof.shape_indices_built >= 1)
+}
+
+// A function of a bound declaration, called by its dotted name, takes the
+// default of each parameter that the call omits, as a function of the
+// declaration itself does; a given argument still wins, an annotation still
+// checks, a default sees the let of its declaration, and a call that omits
+// a required parameter or gives too many is refused.
+a_dotted_call_into_a_binding_takes_its_defaults :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	ws := workspace_make_scaled(arena)
+	bindings := [2]evaluator.Declaration_Binding{
+		{name = "hosts", kind = .Lex_Source, source = "{ source = (repository: Text, branch: Text = \"main\", tag: Text = \"\") => { repository = repository, branch = branch, tag = tag } }"},
+		{name = "captured", kind = .Lex_Source, source = "let d = \"main\" in { source = (r: Text, b: Text = d) => b }"},
+	}
+	cfg := evaluator.Declaration_Config{bindings = bindings[:], stack_bytes = DECL_TEST_STACK}
+
+	// The required parameter omitted: the refusal names it.
+	res := evaluator.declaration_evaluate(ws, "hosts.source(branch = \"dev\")", "branch", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Type_Error && ws.evaluation.refusal.refusal == .Argument_Missing && ws.evaluation.refusal.field == "repository", "omitted required param")
+	// An annotation that the given value breaks.
+	res = evaluator.declaration_evaluate(ws, "hosts.source(repository = \"a/b\", tag = 1)", "tag", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Type_Error && ws.evaluation.refusal.refusal == .Parameter_Kind && ws.evaluation.refusal.field == "tag", "annotation mismatch")
+	// Too many positional arguments: the host refuses the call.
+	res = evaluator.declaration_evaluate(ws, "hosts.source(\"a/b\", \"x\", \"y\", \"z\")", "tag", cfg)
+	testing.expect(t, !res.ok && res.failure_kind == .Type_Error && ws.host_failure_kind == .Type_Error && res.detail == "hosts.source", "too many args")
+	// A given argument wins over its default.
+	res = evaluator.declaration_evaluate(ws, "hosts.source(repository = \"a/b\", branch = \"dev\")", "branch", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Text && evaluator.value_text(&ws.evaluation, res.value) == "dev")
+
+	// Omitted by name and by position: the defaults, not absent values.
+	res = evaluator.declaration_evaluate(ws, "hosts.source(repository = \"a/b\")", "branch", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Text && evaluator.value_text(&ws.evaluation, res.value) == "main", "named default")
+	res = evaluator.declaration_evaluate(ws, "hosts.source(\"a/b\")", "tag", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Text && evaluator.value_text(&ws.evaluation, res.value) == "", "positional default")
+	// A default that names a let of its declaration.
+	res = evaluator.declaration_evaluate(ws, "{ b = captured.source(\"a/b\") }", "b", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Text && evaluator.value_text(&ws.evaluation, res.value) == "main", "captured default")
+}
+
+// A text that is not Lex gives the parse refusal with its place, and an
+// output that its reader accepts: the detail is one line of text, never the
+// rest of the source with its line ends or its bytes that are not UTF-8.
+declaration_parse_refusal_output_reads :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	Case :: struct {
+		source: string,
+		line:   u32,
+		detail: string,
+	}
+	cases := [6]Case{
+		{source = "hello world: not lex\n", line = 1, detail = "world: not lex"},
+		{source = "# The intent\n\nsome text\n", line = 1, detail = "# The intent"},
+		{source = "{ a = 1,\n  b = = 2 }\n", line = 2},
+		{source = "{ a = \t1 2 }", line = 1},
+		{source = "{ a = 1 } \xff\xfe rest", line = 1, detail = ""},
+		{source = "{", line = 1, detail = ""},
+	}
+	out_buf, ok_ob := memory.arena_allocate_bytes(arena, 4096, 8)
+	assert(ok_ob)
+	for test_case in cases {
+		mark := memory.arena_mark(arena)
+		ws := workspace_make_scaled(arena)
+		written, fits := evaluator.declaration_evaluate_to_buffer(ws, test_case.source, "", {stack_bytes = DECL_TEST_STACK}, out_buf)
+		testing.expect(t, fits, "the refusal did not fit")
+		header, refusal := declaration_eval.output_validate(out_buf[:written])
+		testing.expect(t, refusal == .None, "the reader refused the output")
+		testing.expect(t, header.status == .Refused && header.failure_kind == .Parse_Error, "expected Refused Parse_Error")
+		testing.expect(t, header.line == test_case.line && header.column != 0, "place mismatch")
+		reader := declaration_eval.Output_Reader{bytes = out_buf[:written], offset = declaration_eval.OUTPUT_HEADER_BYTES}
+		detail, _ := declaration_eval.output_read_string(&reader)
+		testing.expect(t, index_any(detail, "\n\r\t") < 0, "the detail holds a control character")
+		if test_case.detail != "" || test_case.source == "{" {
+			testing.expect_value(t, detail, test_case.detail)
+		}
+		memory.arena_reset(arena, mark)
+	}
+
+	// An imported file that does not parse: the same one line of detail.
+	bundle_buffer, ok_bb := memory.arena_allocate_bytes(arena, 4096, 8)
+	assert(ok_bb)
+	entries := [1]declaration_eval.Bundle_Input_Entry{{kind = .File_Path, path = "broken.lex", content = "# not lex\nat all\n"}}
+	bundle_length, bundle_refusal := declaration_eval.bundle_write(bundle_buffer, entries[:])
+	testing.expect_value(t, bundle_refusal, declaration_eval.Bundle_Refusal.None)
+	bundle := bundle_buffer[:bundle_length]
+	ws := workspace_make_scaled(arena)
+	written, fits := evaluator.declaration_evaluate_to_buffer(ws, "import(\"broken.lex\")", "", {stack_bytes = DECL_TEST_STACK, loader = evaluator.bundle_loader(&bundle)}, out_buf)
+	testing.expect(t, fits)
+	header, refusal := declaration_eval.output_validate(out_buf[:written])
+	testing.expect(t, refusal == .None && header.failure_kind == .Parse_Error, "an import that does not parse")
+	reader := declaration_eval.Output_Reader{bytes = out_buf[:written], offset = declaration_eval.OUTPUT_HEADER_BYTES}
+	detail, _ := declaration_eval.output_read_string(&reader)
+	testing.expect_value(t, detail, "# not lex")
+}
+
+// Machine-local channel names (follow and keys) are refused in declarations
+// with Unknown_Name and a message pointing to explicit file inputs.
+declaration_refuses_follow_and_keys :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	_, pub_lit := hash_literal_of_arena(arena, "publisher-key")
+	Case :: struct {
+		source: string,
+		want:   string,
+	}
+	cases := [6]Case{
+		{concat3(arena, "follow(", pub_lit, ", \"gui_toolkit\")"), evaluator.FOLLOW_REFUSAL_DETAIL},
+		{concat3(arena, "follow(publisher = ", pub_lit, ", name = \"gui_toolkit\")"), evaluator.FOLLOW_REFUSAL_DETAIL},
+		{"follow", evaluator.FOLLOW_REFUSAL_DETAIL},
+		{"keys", evaluator.KEYS_REFUSAL_DETAIL},
+		{"keys.gui_toolkit", evaluator.KEYS_REFUSAL_DETAIL},
+		{"keys.lookup(\"gui_toolkit\")", evaluator.KEYS_REFUSAL_DETAIL},
+	}
+	for test_case in cases {
+		mark := memory.arena_mark(arena)
+		ws := workspace_make_scaled(arena)
+		res := evaluator.declaration_evaluate(ws, test_case.source, "", {stack_bytes = DECL_TEST_STACK})
+		testing.expect(t, !res.ok && res.failure_kind == .Unknown_Name, test_case.source)
+		testing.expect_value(t, res.detail, test_case.want)
+		memory.arena_reset(arena, mark)
+	}
+}
+
+// Pure Lex expressions and declaration examples shown in docs/LEX.md evaluate
+// cleanly with the declaration evaluator.
+declaration_docs_lex_examples_evaluate :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	here_hash, _ := hash_literal_of_arena(arena, "docs-lex-example-tree")
+	ws := workspace_make_scaled(arena)
+	cfg := evaluator.Declaration_Config{
+		has_here    = true,
+		here_hash   = here_hash,
+		stack_bytes = DECL_TEST_STACK,
+	}
+
+	// Section 2: let destructuring & match examples.
+	let_example := `
+let
+  config = { host = "example.org", extra = 1 },
+  pair = { a = 2, b = 3 },
+  width = 6,
+  { host, port = 8080, ... } = config,
+  r @ { a, b } = pair,
+  area_fn = ({ w, h = width }) => w * h
+in
+  area_fn({ w = width }) + port + r.a + a + b
+`
+	res := evaluator.declaration_evaluate(ws, let_example, "", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Integer && i64(res.value.data) == 36 + 8080 + 2 + 2 + 3, "let example failed")
+
+	match_example := `
+let cfg = { mode = .Verify, net = { port = 8443 } } in
+match cfg {
+  { mode = .Verify, net = { port = p }, ... } if p > 1024 => p,
+  { mode = .Fast, ... } => 80,
+  _ => 8080,
+}
+`
+	res = evaluator.declaration_evaluate(ws, match_example, "", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Integer && i64(res.value.data) == 8443, "match example failed")
+
+	// Section 3: every built-in pure standard function example in docs/LEX.md.
+	stdlib_exprs := [21]string{
+		`map([1, 2, 3], (x) => x * 2)`,
+		`filter([1, 2, 3, 4], (x) => x % 2 = 0)`,
+		`[1, 2, 3, 4] |> fold(0, (acc, x) => acc + x)`,
+		`zip([10, 20], [1, 2]) |> map(({ first, second }) => first + second)`,
+		`len("café")`,
+		`at([10, 20, 30], 1)`,
+		`slice([10, 20, 30, 40], 1, 3)`,
+		`any([1, 2, 3], (x) => x > 2)`,
+		`all([2, 4, 6], (x) => x % 2 = 0)`,
+		`flat_map([1, 2], (x) => [x, x * 10])`,
+		`unique([1, 2, 1, 3])`,
+		`sort_by(["c", "a", "b"], (s) => s)`,
+		`from_entries([{ name = "a", value = 1 }])`,
+		`split("a,b,c", ",") |> join_text("-")`,
+		`replace_text("foo bar foo", "foo", "baz")`,
+		`fields({ b = 2, a = 1 })`,
+		`has({ a = 1 }, "a")`,
+		`extend({ a = 1 }, { b = 2 })`,
+		`merge_deep({ net = { port = 80 } }, { net = { host = "h" } })`,
+		`let port = 8080 in assert(port > 0, "port must be positive", port)`,
+		`let port = 8080 in trace("resolved port", port)`,
+	}
+	for expr in stdlib_exprs {
+		r := evaluator.declaration_evaluate(ws, expr, "", cfg)
+		testing.expect(t, r.ok, expr)
+	}
+
+	// Section 4: pins.lex and lexicon.lex examples.
+	pins_example := `
+{
+  gt = {
+    address = "https://github.com/sachahjkl/gui_toolkit",
+    commit = "a2fced8cfaca4c44b980fabed8702575b2a9558e",
+    tree = blake3:1111111111111111111111111111111111111111111111111111111111111111,
+  },
+  tool = {
+    address = "https://example.org/tool",
+    branch = "main",
+    commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e",
+    tree = blake3:3333333333333333333333333333333333333333333333333333333333333333,
+  },
+}
+`
+	res = evaluator.declaration_evaluate(ws, pins_example, "tool.branch", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Text && evaluator.value_text(&ws.evaluation, res.value) == "main", "pins example failed")
+
+	lexicon_example := `
+lexicon {
+  source = here(),
+  inputs = {
+    modus = github("sachahjkl/modus", newest_tag = "v{version}"),
+    gt    = github("sachahjkl/gui_toolkit", branch = "main"),
+    tool  = git("https://example.org/tool", branch = "main"),
+  },
+  outputs = {
+    default = gt.window_app(here()),
+    tools   = modus.catalog.c.module(here(), "tools/main.c"),
+  },
+  development = {
+    modules = [module(blake3:2222222222222222222222222222222222222222222222222222222222222222)],
+    stores  = [store("kernel", .Read | .Write)],
+  },
+}
+`
+	res = evaluator.declaration_evaluate(ws, lexicon_example, "development.stores", cfg)
+	testing.expect(t, res.ok && res.value.kind == .List, "lexicon example development.stores failed")
+	stores := evaluator.list_items_of(&ws.evaluation, res.value)
+	testing.expect_value(t, len(stores), 1)
+	if len(stores) == 1 {
+		testing.expect_value(t, stores[0].kind, evaluator.Kind.Store_Ref)
+		testing.expect_value(t, evaluator.value_store_name(&ws.evaluation, stores[0]), "kernel")
+	}
+}

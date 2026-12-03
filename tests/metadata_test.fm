@@ -1,0 +1,159 @@
+module metadata_test
+
+import "formula:memory"
+import "formula:strings"
+import "formula:testing"
+import "lex:metadata"
+
+// run: run_all() == 0
+
+spdx_tables_are_strictly_sorted :: proc(t: ^testing.T) {
+	for index in 1 ..< len(metadata.SPDX_LICENSES) {
+		testing.expect(t, metadata.SPDX_LICENSES[index - 1] < metadata.SPDX_LICENSES[index])
+	}
+	for index in 1 ..< len(metadata.SPDX_EXCEPTIONS) {
+		testing.expect(t, metadata.SPDX_EXCEPTIONS[index - 1] < metadata.SPDX_EXCEPTIONS[index])
+	}
+}
+
+about_validation_rules :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	testing.expect_value(t, metadata.about_validate(""), metadata.Metadata_Refusal.About_Empty)
+	testing.expect_value(t, metadata.about_validate("Counts words"), metadata.Metadata_Refusal.About_No_Full_Stop)
+	testing.expect_value(t, metadata.about_validate("Counts words.\nMore."), metadata.Metadata_Refusal.About_Line_Break)
+	testing.expect_value(t, metadata.about_validate("Counts words.\tMore."), metadata.Metadata_Refusal.About_Line_Break)
+	testing.expect_value(t, metadata.about_validate("Counts words. Second sentence."), metadata.Metadata_Refusal.Second_Sentence)
+
+	// 160 bytes accepted; 161 bytes refused.
+	exact_b := strings.builder_make(arena)
+	_ = strings.builder_append_repeated(&exact_b, 'a', 159)
+	_ = strings.builder_append_byte(&exact_b, '.')
+	exact := strings.builder_to_string(&exact_b)
+	testing.expect_value(t, len(exact), metadata.ABOUT_BYTES_MOST)
+	testing.expect_value(t, metadata.about_validate(exact), metadata.Metadata_Refusal.None)
+
+	long_b := strings.builder_make(arena)
+	_ = strings.builder_append_repeated(&long_b, 'a', 160)
+	_ = strings.builder_append_byte(&long_b, '.')
+	too_long := strings.builder_to_string(&long_b)
+	testing.expect_value(t, len(too_long), metadata.ABOUT_BYTES_MOST + 1)
+	testing.expect_value(t, metadata.about_validate(too_long), metadata.Metadata_Refusal.About_Too_Long)
+
+	testing.expect_value(t, metadata.about_validate("Compresses and unpacks files and streams."), metadata.Metadata_Refusal.None)
+}
+
+Capture :: struct {
+	seen:  ^[4]string,
+	count: ^int,
+}
+
+capture_ref :: proc "contextless" (data: rawptr, ref_name: string) -> bool {
+	c := (^Capture)(data)
+	if c.count^ < len(c.seen) {
+		c.seen[c.count^] = ref_name
+		c.count^ += 1
+	}
+	return true
+}
+
+spdx_expression_rules :: proc(t: ^testing.T) {
+	testing.expect_value(t, metadata.spdx_validate("MIT"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.spdx_validate("Apache-2.0 WITH LLVM-exception"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.spdx_validate("BSD-3-Clause OR GPL-2.0-only"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.spdx_validate("(MIT OR Apache-2.0) AND Zlib"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.spdx_validate("GPL-2.0-only+"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.spdx_validate("LicenseRef-mine"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.spdx_validate("blessing"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.spdx_validate("OFL-1.1"), metadata.Metadata_Refusal.None)
+
+	testing.expect_value(t, metadata.spdx_validate("MIT OR"), metadata.Metadata_Refusal.License_Malformed)
+	testing.expect_value(t, metadata.spdx_validate("GPL-2.0-only WITH Nonexistent-exception"), metadata.Metadata_Refusal.Unknown_License)
+	testing.expect_value(t, metadata.spdx_validate("Not-A-License"), metadata.Metadata_Refusal.Unknown_License)
+	testing.expect_value(t, metadata.spdx_validate("NOASSERTION"), metadata.Metadata_Refusal.License_Disallowed)
+	testing.expect_value(t, metadata.spdx_validate("NONE"), metadata.Metadata_Refusal.License_Disallowed)
+	testing.expect_value(t, metadata.spdx_validate("(MIT OR NONE)"), metadata.Metadata_Refusal.License_Disallowed)
+	testing.expect_value(t, metadata.spdx_validate(""), metadata.Metadata_Refusal.License_Malformed)
+	testing.expect_value(t, metadata.spdx_validate("(MIT"), metadata.Metadata_Refusal.License_Malformed)
+	testing.expect_value(t, metadata.spdx_validate("MIT)"), metadata.Metadata_Refusal.License_Malformed)
+	testing.expect_value(t, metadata.spdx_validate("LicenseRef-"), metadata.Metadata_Refusal.License_Malformed)
+	testing.expect_value(t, metadata.spdx_validate("LicenseRef-bad..name"), metadata.Metadata_Refusal.License_Malformed)
+
+	seen: [4]string
+	count := 0
+	cap := Capture{seen = &seen, count = &count}
+	refusal := metadata.spdx_validate_with_refs("MIT OR LicenseRef-custom-1 AND LicenseRef-two", &cap, capture_ref)
+	testing.expect_value(t, refusal, metadata.Metadata_Refusal.None)
+	testing.expect_value(t, count, 2)
+	testing.expect_value(t, seen[0], "custom-1")
+	testing.expect_value(t, seen[1], "two")
+}
+
+path_and_png_validation_rules :: proc(t: ^testing.T) {
+	testing.expect_value(t, metadata.relative_path_validate("README.md", ".md"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.relative_path_validate("docs/guide.md", ".md"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.relative_path_validate("../README.md", ".md"), metadata.Metadata_Refusal.Path_Not_Valid)
+	testing.expect_value(t, metadata.relative_path_validate("/README.md", ".md"), metadata.Metadata_Refusal.Path_Not_Valid)
+	testing.expect_value(t, metadata.relative_path_validate("docs//guide.md", ".md"), metadata.Metadata_Refusal.Path_Not_Valid)
+	testing.expect_value(t, metadata.relative_path_validate("README.txt", ".md"), metadata.Metadata_Refusal.Path_Not_Markdown)
+	testing.expect_value(t, metadata.relative_path_validate("branding/mark.png", ".png"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.relative_path_validate("branding/mark.svg", ".png"), metadata.Metadata_Refusal.Path_Not_Png)
+
+	square_png := [24]u8{
+		0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n',
+		0, 0, 0, 13, 'I', 'H', 'D', 'R',
+		0, 0, 0, 64, 0, 0, 0, 64,
+	}
+	ok_png, ok_sq := metadata.png_is_square(square_png[:])
+	testing.expect(t, ok_png && ok_sq)
+
+	rect_png := [24]u8{
+		0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n',
+		0, 0, 0, 13, 'I', 'H', 'D', 'R',
+		0, 0, 0, 64, 0, 0, 0, 32,
+	}
+	r_png, r_sq := metadata.png_is_square(rect_png[:])
+	testing.expect(t, r_png && !r_sq)
+}
+
+address_validation_rules :: proc(t: ^testing.T) {
+	testing.expect_value(t, metadata.address_validate("https://modus.systems", false), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.address_validate("https://github.com/example/repo/issues", false), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.address_validate("http://modus.systems", false), metadata.Metadata_Refusal.Address_Not_Https)
+	testing.expect_value(t, metadata.address_validate("https://user:pass@modus.systems", false), metadata.Metadata_Refusal.Address_Has_Userinfo)
+	testing.expect_value(t, metadata.address_validate("https://modus.systems/page#top", false), metadata.Metadata_Refusal.Address_Has_Fragment)
+	testing.expect_value(t, metadata.address_validate("mailto:security@modus.systems", true), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.address_validate("https://modus.systems/security", true), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.address_validate("ftp://modus.systems", true), metadata.Metadata_Refusal.Address_Not_Security)
+}
+
+keyword_and_vulnerability_validation_rules :: proc(t: ^testing.T) {
+	testing.expect_value(t, metadata.keyword_validate("compression"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.keyword_validate("zstd_2"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.keyword_validate("Image"), metadata.Metadata_Refusal.Keyword_Not_Valid)
+	testing.expect_value(t, metadata.keyword_validate("image-tools"), metadata.Metadata_Refusal.Keyword_Not_Valid)
+	testing.expect_value(t, metadata.keyword_validate("_leading"), metadata.Metadata_Refusal.Keyword_Not_Valid)
+	testing.expect_value(t, metadata.keyword_validate("double__under"), metadata.Metadata_Refusal.Keyword_Not_Valid)
+	testing.expect_value(t, metadata.keyword_validate(""), metadata.Metadata_Refusal.Keyword_Empty)
+	testing.expect_value(t, metadata.keyword_validate("graphics"), metadata.Metadata_Refusal.Keyword_Is_A_Subject)
+	testing.expect_value(t, metadata.keyword_validate("kernel"), metadata.Metadata_Refusal.Keyword_Is_A_Subject)
+
+	testing.expect_value(t, metadata.vulnerability_id_validate("CVE-2024-3094"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.vulnerability_id_validate("CVE-2024-12345"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.vulnerability_id_validate("GHSA-abcd-efgh-1234"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.vulnerability_id_validate("RUSTSEC-2024-0001"), metadata.Metadata_Refusal.None)
+	testing.expect_value(t, metadata.vulnerability_id_validate("CVE-24-1"), metadata.Metadata_Refusal.Vulnerability_Id_Invalid)
+	testing.expect_value(t, metadata.vulnerability_id_validate("CVE-2024-123"), metadata.Metadata_Refusal.Vulnerability_Id_Invalid)
+	testing.expect_value(t, metadata.vulnerability_id_validate("not-an-id"), metadata.Metadata_Refusal.Vulnerability_Id_Invalid)
+}
+
+run_all :: proc() -> int {
+	backing: [4096]u8
+	arena := memory.arena_make(backing[:])
+	t: testing.T
+	spdx_tables_are_strictly_sorted(&t)
+	about_validation_rules(&t, &arena)
+	spdx_expression_rules(&t)
+	path_and_png_validation_rules(&t)
+	address_validation_rules(&t)
+	keyword_and_vulnerability_validation_rules(&t)
+	return t.failed
+}

@@ -1,0 +1,96 @@
+module parser_test
+
+import "formula:memory"
+import "formula:os"
+import "formula:testing"
+import "lex:parser"
+import "parser_suite"
+
+// run: run_all() == 0
+
+run_all :: proc() -> int {
+	slab, ok := os.memory_allocate(8 * 1024 * 1024)
+	if !ok do return -1
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	buf, buf_ok := memory.arena_allocate(&arena, parser.Console_Tree_Buffers)
+	if !buf_ok do return -2
+	tree, tree_ok := memory.arena_allocate(&arena, parser.Syntax_Tree)
+	if !tree_ok do return -3
+
+	ctx := parser_suite.Parser_Ctx{
+		arena = &arena,
+		buf   = buf,
+		tree  = tree,
+	}
+	base_mark := memory.arena_mark(&arena)
+
+	t: testing.T
+
+	// interner_test.fm (2 tests)
+	parser_suite.interner_refuses_bad_buffers_and_capacity(&t)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.interner_dedup_and_clear(&t)
+	memory.arena_reset(&arena, base_mark)
+
+	// lex_parser_test.fm (28 tests)
+	parser_suite.ast_node_is_16_bytes_and_tree_has_no_inline_bloat(&t)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_refusals_at_the_text_bounds(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_fills_the_node_memory_exactly(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_nesting_at_the_bound_of_the_depth(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_refusals_with_their_places(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_refusal_values(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_reads_the_form_of_the_lookup(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.place_of_each_offset(&t)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.node_indexes_out_of_the_tree(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_trees_of_each_form(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_assignments(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_thin_arrow(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_let_assignments(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_places_and_conditions(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_native_pipe_and_placeholders(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_flag_sets(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_refusals_of_the_forms(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_literal_edges(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_trees_of_the_forms(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.a_name_of_a_module_file_adds_nothing_to_a_line(&t)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_refusals_of_functions_and_lists(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_trees_of_functions_and_lists(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_comments(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_function_edges(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_layer5_forms_and_refusals(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.parse_multiline_declarations_and_bounds(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.lex_v2_l4_parser_forms_and_refusals(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+	parser_suite.lex_v3_grammar_parse_and_refusals(&t, &ctx)
+	memory.arena_reset(&arena, base_mark)
+
+	return t.failed
+}

@@ -1,0 +1,72 @@
+module cli_test
+
+import "formula:memory"
+import "formula:os"
+import "formula:testing"
+import "lex:cli"
+import "lex:driver"
+
+// run: run_all() == 0
+
+eval_lex_and_json_projection :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	src := "let\n  base = { host = \"cache.modus.systems\", memory = 64 MiB, timeout = 250 ms },\n  cfg  = base with { memory = base.memory + 512 KiB }\nin\n  cfg"
+
+	lex_out, lex_err := driver.eval_source_to_text(arena, "test.lex", src, ".", .Lex, "")
+	testing.expect_value(t, lex_err, "")
+	testing.expect_value(t, lex_out, "{ host = \"cache.modus.systems\", memory = 66048 KiB, timeout = 250 ms }")
+
+	json_out, json_err := driver.eval_source_to_text(arena, "test.lex", src, ".", .Json, "")
+	testing.expect_value(t, json_err, "")
+	testing.expect_value(t, json_out, "{\"host\":\"cache.modus.systems\",\"memory\":{\"$integer\":\"66048\",\"$unit\":\"KiB\"},\"timeout\":{\"$integer\":\"250\",\"$unit\":\"ms\"}}")
+}
+
+eval_field_path_stays_lazy :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	src := "{ ok = 42, boom = 1 / 0 }"
+	out, err := driver.eval_source_to_text(arena, "lazy.lex", src, ".", .Lex, "ok")
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, out, "42")
+}
+
+eval_json_large_integer_tagging :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	safe_out, safe_err := driver.eval_source_to_text(arena, "safe.lex", "9007199254740991", ".", .Json, "")
+	testing.expect_value(t, safe_err, "")
+	testing.expect_value(t, safe_out, "9007199254740991")
+
+	big_out, big_err := driver.eval_source_to_text(arena, "big.lex", "9007199254740992", ".", .Json, "")
+	testing.expect_value(t, big_err, "")
+	testing.expect_value(t, big_out, "{\"$integer\":\"9007199254740992\"}")
+}
+
+format_is_idempotent :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	src := "let x=1+2 in {a=x,b=64MiB}"
+	once, err1 := driver.format_source_string(arena, src)
+	testing.expect_value(t, err1, .None)
+	twice, err2 := driver.format_source_string(arena, once)
+	testing.expect_value(t, err2, .None)
+	testing.expect_value(t, once, twice)
+}
+
+output_style_modes :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	plain := cli.style_resolve(arena, .Never, true)
+	testing.expect(t, !plain.ansi)
+	testing.expect_value(t, cli.style_error(arena, plain, "fail"), "fail")
+
+	colored := cli.style_resolve(arena, .Always, false)
+	testing.expect(t, colored.ansi)
+	testing.expect_value(t, cli.style_error(arena, colored, "fail"), "\x1b[1;31mfail\x1b[0m")
+}
+
+run_all :: proc() -> int {
+	slab, ok := os.memory_allocate(8 * 1024 * 1024)
+	if !ok do return -1
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	t: testing.T
+	eval_lex_and_json_projection(&t, &arena)
+	eval_field_path_stays_lazy(&t, &arena)
+	eval_json_large_integer_tagging(&t, &arena)
+	format_is_idempotent(&t, &arena)
+	output_style_modes(&t, &arena)
+	return t.failed
+}

@@ -1,0 +1,58 @@
+// BLAKE3 content hash wrapper over `formula:crypto`.
+//
+// Keeps Lex's freestanding, zero-allocation BLAKE3 surface (`Hash`, `Hasher`,
+// `hash`, `derive_key`, `keyed_hash`, `hasher_make*`, `hasher_update`,
+// `hasher_finish`) backed directly by Formula's standard library.
+module blake3
+
+import "formula:crypto"
+
+HASH_SIZE  :: crypto.BLAKE3_DIGEST_SIZE // 32 bytes.
+BLOCK_SIZE :: crypto.BLAKE3_BLOCK_SIZE  // 64 bytes.
+CHUNK_SIZE :: crypto.BLAKE3_CHUNK_SIZE  // 1024 bytes.
+
+// A 32-byte BLAKE3 digest.
+Hash :: crypto.Digest_256
+
+// Streaming BLAKE3 hasher in caller memory (no heap allocation).
+Hasher :: crypto.Blake3_Hasher
+
+// Computes the standard 32-byte BLAKE3 hash of input.
+hash :: proc "contextless" (input: []u8) -> Hash {
+	return crypto.blake3_hash(input)
+}
+
+// Computes the domain-separated BLAKE3 hash of input under context_string.
+derive_key :: proc "contextless" (context_string: string, input: []u8) -> Hash {
+	return crypto.blake3_derive_key(context_string, input)
+}
+
+// Computes the keyed 32-byte BLAKE3 MAC of input under key.
+keyed_hash :: proc "contextless" (key: Hash, input: []u8) -> Hash {
+	return crypto.blake3_keyed_hash(key, input)
+}
+
+// Creates a streaming plain BLAKE3 hasher.
+hasher_make :: proc "contextless" () -> Hasher {
+	return crypto.blake3_init()
+}
+
+// Creates a streaming key-derivation BLAKE3 hasher for context_string.
+hasher_make_derive_key :: proc "contextless" (context_string: string) -> Hasher {
+	return crypto.blake3_init_derive_key(context_string)
+}
+
+// Creates a streaming keyed BLAKE3 hasher.
+hasher_make_keyed :: proc "contextless" (key: Hash) -> Hasher {
+	return crypto.blake3_init_keyed(key)
+}
+
+// Appends input bytes to hasher.
+hasher_update :: proc "contextless" (hasher: ^Hasher, input: []u8) {
+	crypto.blake3_update(hasher, input)
+}
+
+// Returns the 32-byte digest of all bytes fed so far without mutating hasher.
+hasher_finish :: proc "contextless" (hasher: ^Hasher) -> Hash {
+	return crypto.blake3_final(hasher)
+}

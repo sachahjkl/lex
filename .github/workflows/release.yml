@@ -14,10 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
+      - name: Build lextool
+        run: nix develop -c formula --collection lex=src --out build build tools/lextool/build.fm
       - name: Run full CI checks and tests
-        run: nix develop -c odin run tools/lextool -collection:lex=src -- ci
+        run: nix develop -c ./build/lextool ci
       - name: Package Linux x64 release
-        run: nix develop -c odin run tools/lextool -collection:lex=src -- package
+        run: nix develop -c ./build/lextool package
       - uses: actions/upload-artifact@v4
         with:
           name: dist-linux-x64
@@ -28,27 +30,25 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-      - name: Install Odin
+      - name: Install Formula
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
-          $url = "https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-windows-amd64-dev-2026-11a.zip"
-          Invoke-WebRequest -Uri $url -OutFile "odin.zip"
-          Expand-Archive -Path "odin.zip" -DestinationPath "C:\odin-extract" -Force
-          $odinDir = (Get-ChildItem -Path "C:\odin-extract" -Recurse -Filter "odin.exe" | Select-Object -First 1).DirectoryName
-          Add-Content -Path $env:GITHUB_PATH -Value $odinDir
-          & "$odinDir\odin.exe" version
+          $url = "https://github.com/sachahjkl/formula/releases/latest/download/formula-windows-x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile "formula.zip"
+          Expand-Archive -Path "formula.zip" -DestinationPath "C:\formula-extract" -Force
+          $formulaDir = (Get-ChildItem -Path "C:\formula-extract" -Recurse -Filter "formula.exe" | Select-Object -First 1).DirectoryName
+          Add-Content -Path $env:GITHUB_PATH -Value $formulaDir
+          & "$formulaDir\formula.exe" --version
+      - name: Build lextool on Windows x64
+        shell: pwsh
+        run: formula --define TARGET_OS=Windows --collection lex=src --out build build tools/lextool/build.fm
       - name: Run tests on Windows x64
         shell: pwsh
-        run: odin run tools/lextool -collection:lex=src -- test
+        run: .\build\lextool.exe test
       - name: Package Windows x64 release
         shell: pwsh
-        run: odin run tools/lextool -collection:lex=src -- package
+        run: .\build\lextool.exe package
       - uses: actions/upload-artifact@v4
         with:
           name: dist-windows-x64

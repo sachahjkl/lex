@@ -131,8 +131,9 @@ in
 <h2>Build from source</h2>
 <p>Pre-1.0 standalone toolchain. Source on <a href="https://github.com/sachahjkl/lex">GitHub</a>.</p>
 <pre><code>nix develop
-odin run tools/lextool -collection:lex=src -- build
-odin run tools/lextool -collection:lex=src -- test</code></pre>
+formula --collection lex=src --out build build tools/lextool/build.fm
+./build/lextool build --release
+./build/lextool test</code></pre>
 </div>
 <div>
 <h2>Run from the command line</h2>

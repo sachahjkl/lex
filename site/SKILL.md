@@ -31,12 +31,13 @@ lex version
 Project automation (`nix develop`):
 
 ```bash
-odin run tools/lextool -collection:lex=src -- check
-odin run tools/lextool -collection:lex=src -- build
-odin run tools/lextool -collection:lex=src -- test
-odin run tools/lextool -collection:lex=src -- docs_verify
-odin run tools/lextool -collection:lex=src -- site
-odin run tools/lextool -collection:lex=src -- ci
+formula --collection lex=src --out build build tools/lextool/build.fm
+./build/lextool check
+./build/lextool build --release
+./build/lextool test
+./build/lextool docs_verify
+./build/lextool site
+./build/lextool ci
 ```
 
 ## Syntax and Core Rules

@@ -13,8 +13,8 @@ Remove layout drift across content-addressed `.lex` files and report structural 
 
 ## Chosen form
 
-- **Formatter (`format.odin`):** shares `src/language.token_next` with the parser, indents nested blocks by 2 spaces, coalesces multi-byte operators (`<=`, `>=`, `!=`), and switches blocks to multi-line when they hold comments, existing newlines, or exceed 100 bytes.
-- **Linter (`lint.odin`):** runs a streaming token pass (malformed tokens, empty inputs, empty pipe targets, redundant parentheses) followed by an AST pass (duplicate record fields, parse errors, unused `let` bindings, shadowed bindings, empty records and lists).
+- **Formatter (`format.fm`):** shares `src/language.token_next` with the parser, indents nested blocks by 2 spaces, coalesces multi-byte operators (`<=`, `>=`, `!=`), and switches blocks to multi-line when they hold comments, existing newlines, or exceed 100 bytes.
+- **Linter (`lint.fm`):** runs a streaming token pass (malformed tokens, empty inputs, empty pipe targets, redundant parentheses) followed by an AST pass (duplicate record fields, parse errors, unused `let` bindings, shadowed bindings, empty records and lists).
 
 ## Refused forms
 

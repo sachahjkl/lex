@@ -1,0 +1,307 @@
+module tools_test
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:testing"
+import lex_parser "lex:parser"
+import "lex:tools"
+
+// run: run_all() == 0
+
+format_expect :: proc(t: ^testing.T, input: string, expected: string) {
+	buf: [8192]u8
+	n, err := tools.lex_format(input, buf[:])
+	testing.expect_value(t, err, tools.Format_Error.None)
+	got := string(buf[:n])
+	testing.expect_value(t, got, expected)
+
+	buf2: [8192]u8
+	n2, err2 := tools.lex_format(got, buf2[:])
+	testing.expect_value(t, err2, tools.Format_Error.None)
+	testing.expect_value(t, string(buf2[:n2]), got)
+}
+
+has_lint_kind :: proc(diags: []tools.Lint_Diagnostic, kind: tools.Lint_Kind) -> bool {
+	for d in diags {
+		if d.kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+format_empty_and_refusals :: proc(t: ^testing.T) {
+	buf: [64]u8
+
+	n, err := tools.lex_format("", buf[:])
+	testing.expect_value(t, err, tools.Format_Error.None)
+	testing.expect_value(t, n, 0)
+
+	n, err = tools.lex_format("   \t\r\n  \n", buf[:])
+	testing.expect_value(t, err, tools.Format_Error.None)
+	testing.expect_value(t, n, 0)
+
+	n, err = tools.lex_format("1 + 2", buf[:0])
+	testing.expect_value(t, err, tools.Format_Error.Buffer_Too_Small)
+	testing.expect_value(t, n, 0)
+
+	n, err = tools.lex_format("1 + 2", buf[:5])
+	testing.expect_value(t, err, tools.Format_Error.Buffer_Too_Small)
+	testing.expect_value(t, n, 0)
+
+	n, err = tools.lex_format("1 + 2", buf[:6])
+	testing.expect_value(t, err, tools.Format_Error.None)
+	testing.expect_value(t, string(buf[:n]), "1 + 2\n")
+
+	n, err = tools.lex_format("\"hello", buf[:])
+	testing.expect_value(t, err, tools.Format_Error.Text_Without_End_Quote)
+	testing.expect_value(t, n, 0)
+
+	n, err = tools.lex_format("a ; b", buf[:])
+	testing.expect_value(t, err, tools.Format_Error.Unknown_Token)
+	testing.expect_value(t, n, 0)
+
+	n, err = tools.lex_format("a + 1)", buf[:])
+	testing.expect_value(t, err, tools.Format_Error.Unmatched_Close)
+	testing.expect_value(t, n, 0)
+
+	n, err = tools.lex_format("{ a = 1", buf[:])
+	testing.expect_value(t, err, tools.Format_Error.Unclosed_Delimiter)
+	testing.expect_value(t, n, 0)
+
+	n, err = tools.lex_format("{ a = [1, 2) }", buf[:])
+	testing.expect_value(t, err, tools.Format_Error.Unmatched_Close)
+	testing.expect_value(t, n, 0)
+}
+
+format_canonical_spacing_and_operators :: proc(t: ^testing.T) {
+	format_expect(t, "1+2*3-4/2%5", "1 + 2 * 3 - 4 / 2 % 5\n")
+	format_expect(t, "a<=b&&c>=d||e!=f", "a <= b && c >= d || e != f\n")
+	format_expect(t, "a++b", "a ++ b\n")
+	format_expect(t, "cfg.net.port??fallback.port??8080", "cfg.net.port ?? fallback.port ?? 8080\n")
+	format_expect(t, "a|>f(b,_) |>g", "a |> f(b, _) |> g\n")
+	format_expect(t, "(x)=>x*2", "(x) => x * 2\n")
+	format_expect(t, "(src:Tree_Ref,size:Integer[MiB],opt:Enum=.Speed)=>src", "(src: Tree_Ref, size: Integer[MiB], opt: Enum = .Speed) => src\n")
+	format_expect(t, "-1+-x", "-1 + -x\n")
+	format_expect(t, "!flag&&!(a<=b)", "!flag && !(a <= b)\n")
+	format_expect(t, "if -x>0 then -1 else -2", "if -x > 0 then -1 else -2\n")
+	format_expect(t, "64MiB+500ms", "64 MiB + 500 ms\n")
+	format_expect(t, "f().x", "f().x\n")
+	format_expect(t, "({a=1}).a", "({ a = 1 }).a\n")
+	format_expect(t, "xs[0].name", "xs[0].name\n")
+	format_expect(t, "{}", "{}\n")
+	format_expect(t, "{\n  \n}", "{}\n")
+	format_expect(t, "[  \n ]", "[]\n")
+	format_expect(t, "()", "()\n")
+	format_expect(t, "{for x in xs if x>0:x=x*2}", "{ for x in xs if x > 0: x = x * 2 }\n")
+	format_expect(t, "r with {width=10,height=20}", "r with { width = 10, height = 20 }\n")
+	format_expect(t, "let a=1,b=2 in a+b", "let a = 1, b = 2 in a + b\n")
+}
+
+format_multiline_declarations_and_comments :: proc(t: ^testing.T) {
+	input := "// Header comment   \nlexicon{\nsource=here(),// current tree   \n\n\ninputs={\nmodus=catalog,\n},\noutputs={\ndefault=recipe(catalog.odin_builder,{target=\"tools\",src=here()}),\n},\n}"
+	expected := "// Header comment\nlexicon {\n  source = here(), // current tree\n\n  inputs = {\n    modus = catalog,\n  },\n  outputs = {\n    default = recipe(catalog.odin_builder, { target = \"tools\", src = here() }),\n  },\n}\n"
+	format_expect(t, input, expected)
+
+	match_in := "match cfg{\ncfg_all@{mode=.Verify,net={port=p},...} if p>1024=>p,\n_=>8080,\n}"
+	match_out := "match cfg {\n  cfg_all @ { mode = .Verify, net = { port = p }, ... } if p > 1024 => p,\n  _ => 8080,\n}\n"
+	format_expect(t, match_in, match_out)
+
+	let_in := "let\na=1,\nb=2\nin\na\n|>add(b)\n|>double"
+	let_out := "let\n  a = 1,\n  b = 2\nin\na\n  |> add(b)\n  |> double\n"
+	format_expect(t, let_in, let_out)
+
+	INTERP :: "let name = \"world\" in \"hello \\\"${name}\\\"\\n\""
+	format_expect(t, INTERP, INTERP + "\n")
+}
+
+format_idempotent_across_guide_snippets :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	builtin_snippets := [7]string{
+		"1 MiB + 512 KiB",
+		"let x = 1, y = x + 2 in y * 3",
+		"let name = \"world\" in \"hello ${name}\"",
+		"lexicon { source = here(), outputs = { default = catalog.c.module(\"main.c\") } }",
+		"plans.apply(\"home\", plan { modules = { console = hash(\"0000000000000000000000000000000000000000000000000000000000000000\") } })",
+		"\"calc\" |> recipes.build_lexicon(\"build_only\")",
+		"let f = (a, b) => a + b in f(19, 23)",
+	}
+	blocks_checked := 0
+	for src in builtin_snippets {
+		mark := memory.arena_mark(arena)
+		sz := max(len(src) * 4 + 256, 4096)
+		out1, _ := memory.arena_allocate_bytes(arena, sz, 8)
+		out2, _ := memory.arena_allocate_bytes(arena, sz, 8)
+		n1, err1 := tools.lex_format(src, out1)
+		testing.expect_value(t, err1, tools.Format_Error.None)
+		if err1 == .None {
+			n2, err2 := tools.lex_format(string(out1[:n1]), out2)
+			testing.expect_value(t, err2, tools.Format_Error.None)
+			testing.expect_value(t, string(out2[:n2]), string(out1[:n1]))
+			blocks_checked += 1
+		}
+		memory.arena_reset(arena, mark)
+	}
+	testing.expect(t, blocks_checked > 0)
+}
+
+lint_clean_inputs_report_zero_diagnostics :: proc(t: ^testing.T) {
+	clean_cases := [13]string{
+		"1 + 2 * 3",
+		"let x = 1, y = x + 2 in y * 3",
+		"let f = (x) => x * 2 in f(21)",
+		"let cfg = { port = 8080 } in cfg.port",
+		"let { a, b } = rec in a + b",
+		"let a = b + 1, b = 2 in a",
+		"lexicon { source = here(), outputs = { default = catalog.c.module(\"main.c\") } }",
+		"match cfg { { mode = .Verify, net = { port = p }, ... } if p > 1024 => p, _ => 8080 }",
+		"map([1, 2, 3], (x) => x * 2)",
+		"{ for x in xs if x > 0: x = x * 2 }",
+		"let name = \"modus\" in \"hello ${name}\"",
+		"(a + b) * c",
+		"a |> f(b, _) |> g",
+	}
+
+	diags: [32]tools.Lint_Diagnostic
+	for src in clean_cases {
+		count, truncated := tools.lex_lint(src, diags[:])
+		testing.expect_value(t, truncated, false)
+		testing.expect_value(t, count, 0)
+	}
+}
+
+lint_detects_every_diagnostic_kind :: proc(t: ^testing.T) {
+	diags: [32]tools.Lint_Diagnostic
+
+	count, truncated := tools.lex_lint("", diags[:])
+	testing.expect_value(t, truncated, false)
+	testing.expect_value(t, count, 1)
+	testing.expect_value(t, diags[0].kind, tools.Lint_Kind.Empty_Expression)
+
+	count, _ = tools.lex_lint("// only a comment\n", diags[:])
+	testing.expect_value(t, count, 1)
+	testing.expect_value(t, diags[0].kind, tools.Lint_Kind.Empty_Expression)
+
+	count, _ = tools.lex_lint("let unused_var = 42, kept = 1 in kept", diags[:])
+	testing.expect_value(t, count, 1)
+	testing.expect_value(t, diags[0].kind, tools.Lint_Kind.Unused_Binding)
+	testing.expect_value(t, diags[0].severity, tools.Lint_Severity.Warning)
+	testing.expect_value(t, diags[0].name, "unused_var")
+
+	count, _ = tools.lex_lint("let x = 1 in let x = 2 in x", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Shadowed_Binding))
+	testing.expect(t, has_lint_kind(diags[:count], .Unused_Binding))
+
+	count, _ = tools.lex_lint("let x = 1 in (x + (let x = 2 in x))", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Shadowed_Binding))
+	testing.expect(t, !has_lint_kind(diags[:count], .Unused_Binding))
+
+	count, _ = tools.lex_lint("{ port = 80, port = 443 }", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Duplicate_Record_Field))
+	testing.expect_value(t, diags[0].severity, tools.Lint_Severity.Error)
+	testing.expect_value(t, diags[0].name, "port")
+
+	count, _ = tools.lex_lint("((1 + 2))", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Redundant_Parentheses))
+
+	count, _ = tools.lex_lint("let x = (42) in x", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Redundant_Parentheses))
+
+	count, _ = tools.lex_lint("{ a = {} }", diags[:])
+	testing.expect_value(t, count, 1)
+	testing.expect_value(t, diags[0].kind, tools.Lint_Kind.Empty_Record)
+
+	count, _ = tools.lex_lint("{ a = { b = {} } }", diags[:])
+	testing.expect_value(t, count, 1)
+	testing.expect_value(t, diags[0].kind, tools.Lint_Kind.Empty_Record)
+
+	count, _ = tools.lex_lint("let x = {} in x", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Empty_Record))
+
+	count, _ = tools.lex_lint("[{}]", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Empty_Record))
+
+	count, _ = tools.lex_lint("{}", diags[:])
+	testing.expect_value(t, count, 0)
+
+	count, _ = tools.lex_lint("// the pins of a lexicon with no input\n{}\n", diags[:])
+	testing.expect_value(t, count, 0)
+
+	count, _ = tools.lex_lint("[]", diags[:])
+	testing.expect_value(t, count, 1)
+	testing.expect_value(t, diags[0].kind, tools.Lint_Kind.Empty_List)
+
+	count, _ = tools.lex_lint("a |>", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Empty_Pipe_Target))
+
+	count, _ = tools.lex_lint("a |> 12", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Empty_Pipe_Target))
+
+	count, _ = tools.lex_lint("\"unterminated", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Malformed_Token))
+
+	count, _ = tools.lex_lint("a ; b", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Malformed_Token))
+
+	count, _ = tools.lex_lint("blake3:ABCD", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Malformed_Token))
+
+	count, _ = tools.lex_lint("let a = 1", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Parse_Error))
+}
+
+lint_truncation_and_storage_tier :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	small: [1]tools.Lint_Diagnostic
+	count, truncated := tools.lex_lint("let a = 1, b = 2, c = 3 in c", small[:])
+	testing.expect_value(t, count, 1)
+	testing.expect_value(t, truncated, true)
+
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "[\n")
+	for i in 0 ..< 600 {
+		if i > 0 {
+			_ = strings.builder_append_string(&b, ", ")
+		}
+		_ = strings.builder_append_string(&b, "1")
+	}
+	_ = strings.builder_append_string(&b, "\n]")
+	big_src := strings.builder_to_string(&b)
+
+	node_cap := 2048
+	nodes, _ := memory.arena_allocate_slice(arena, lex_parser.Ast_Node, node_cap)
+	extra, _ := memory.arena_allocate_slice(arena, lex_parser.Node_Index, node_cap)
+	scratch, _ := memory.arena_allocate_slice(arena, lex_parser.Node_Index, node_cap)
+	ints, _ := memory.arena_allocate_slice(arena, i64, 64)
+
+	storage := lex_parser.Tree_Storage{
+		nodes            = nodes,
+		extra_children   = extra,
+		scratch_children = scratch,
+		int_consts       = ints,
+	}
+	diags: [16]tools.Lint_Diagnostic
+	big_count, big_trunc := tools.lex_lint_with_storage(big_src, storage, diags[:])
+	testing.expect_value(t, big_trunc, false)
+	testing.expect_value(t, big_count, 0)
+
+	msg_buf: [128]u8
+	msg := tools.lint_diagnostic_message({kind = .Unused_Binding, severity = .Warning, name = "x"}, msg_buf[:])
+	testing.expect(t, strings.contains(msg, "'x'"))
+}
+
+run_all :: proc() -> int {
+	slab, ok := os.memory_allocate(4 * 1024 * 1024)
+	if !ok do return -1
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	t: testing.T
+	format_empty_and_refusals(&t)
+	format_canonical_spacing_and_operators(&t)
+	format_multiline_declarations_and_comments(&t)
+	format_idempotent_across_guide_snippets(&t, &arena)
+	lint_clean_inputs_report_zero_diagnostics(&t)
+	lint_detects_every_diagnostic_kind(&t)
+	lint_truncation_and_storage_tier(&t, &arena)
+	return t.failed
+}

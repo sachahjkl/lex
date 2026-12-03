@@ -1,0 +1,24 @@
+module evaluator_suite
+
+import "base:intrinsics"
+import "base:target"
+import "formula:testing"
+
+@(private = "file")
+Rlimit :: struct {
+	rlim_cur: u64,
+	rlim_max: u64,
+}
+
+@(private = "file")
+RLIM_INFINITY :: ~u64(0)
+
+// The runner creates each thread with the stack limit of the process.
+the_thread_of_a_test_holds_the_stack_bound :: proc(t: ^testing.T) {
+	when target.OS == .Linux {
+		limit: Rlimit
+		res := intrinsics.syscall(97, 3, uintptr(&limit), 0, 0, 0, 0)
+		testing.expect(t, res == 0, "getrlimit(RLIMIT_STACK) failed")
+		testing.expect(t, limit.rlim_cur == RLIM_INFINITY || limit.rlim_cur >= 2 * u64(TEST_STACK_BYTES), "the stack limit holds less than twice TEST_STACK_BYTES")
+	}
+}

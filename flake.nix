@@ -12,37 +12,21 @@
       url = "https://flakehub.com/f/cachix/git-hooks.nix/0.1";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    formula = {
+      url = "github:sachahjkl/formula";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs = {
     nixpkgs,
     git-hooks,
+    formula,
     ...
   }: let
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
-    inherit (pkgs) lib;
-
-    # Upstream Odin release binary pinned to dev-2026-11a.
-    odin = pkgs.stdenv.mkDerivation {
-      pname = "odin";
-      version = "dev-2026-11a";
-      src = pkgs.fetchurl {
-        url = "https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-linux-amd64-dev-2026-11a.tar.gz";
-        sha256 = "65c9f6e97d6f8a30930e151f270ce5aeaa98fe8b2ba49fe067394e2af04f7618";
-      };
-      nativeBuildInputs = [pkgs.makeWrapper];
-      dontBuild = true;
-      dontStrip = true;
-      dontPatchELF = true;
-      installPhase = ''
-        mkdir -p $out/lib/odin $out/bin
-        cp -r . $out/lib/odin
-        makeWrapper $out/lib/odin/odin $out/bin/odin \
-          --set-default ODIN_ROOT $out/lib/odin/ \
-          --prefix PATH : ${lib.makeBinPath [pkgs.clang pkgs.lld]}
-      '';
-    };
+    formulaPkg = formula.packages.${system}.formula;
 
     preCommitCheck = git-hooks.lib.${system}.run {
       package = pkgs.prek;
@@ -56,35 +40,44 @@
       };
     };
 
-    lexPkg = pkgs.stdenv.mkDerivation {
+    lexPkg = pkgs.stdenvNoCC.mkDerivation {
       pname = "lex";
       version = "0.1.0";
       src = ./.;
-      nativeBuildInputs = [odin];
+      nativeBuildInputs = [formulaPkg];
       buildPhase = ''
         export HOME=$TMPDIR
-        odin build src/cli -collection:lex=src -out:lex -o:speed
+        formula --release --collection lex=src --out build build build.fm
       '';
       installPhase = ''
         mkdir -p $out/bin
-        cp lex $out/bin/lex
+        cp build/lex $out/bin/lex
+        chmod 0755 $out/bin/lex
       '';
+      meta = {
+        description = "A typed, lazy expression and declaration language";
+        homepage = "https://lex.modus.systems/";
+        license = pkgs.lib.licenses.mit;
+        mainProgram = "lex";
+        platforms = ["x86_64-linux"];
+      };
     };
   in {
     packages.${system} = {
       default = lexPkg;
       lex = lexPkg;
-      inherit odin;
+      formula = formulaPkg;
     };
 
     checks.${system} = {
       pre-commit = preCommitCheck;
-      lex = pkgs.runCommand "lex-check" {nativeBuildInputs = [odin];} ''
+      lex = pkgs.runCommand "lex-check" {nativeBuildInputs = [formulaPkg];} ''
         export HOME=$TMPDIR
         cp -r ${./.} $TMPDIR/source
         chmod -R u+w $TMPDIR/source
         cd $TMPDIR/source
-        odin run tools/lextool -collection:lex=src -- ci
+        formula --collection lex=src --out build build tools/lextool/build.fm
+        ./build/lextool ci
         touch $out
       '';
     };
@@ -92,7 +85,7 @@
     formatter.${system} = pkgs.alejandra;
 
     devShells.${system}.default = pkgs.mkShell {
-      packages = [odin] ++ preCommitCheck.enabledPackages;
+      packages = [formulaPkg] ++ preCommitCheck.enabledPackages;
       inherit (preCommitCheck) shellHook;
     };
   };
