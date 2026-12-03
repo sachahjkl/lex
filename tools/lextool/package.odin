@@ -48,8 +48,9 @@ package_release :: proc() -> bool {
 		versioned_name := fmt.tprintf("lex-%s-windows-x64.zip", LEX_RELEASE_VERSION)
 		latest_path := fmt.tprintf("%s/%s", DIST_DIR, latest_name)
 		versioned_path := fmt.tprintf("%s/%s", DIST_DIR, versioned_name)
-		// Windows 10/11/2025 ships bsdtar (`tar.exe`), which writes standard ZIP with `-a -cf`.
-		run_cmd({"tar", "-a", "-cf", latest_path, "-C", STAGE_DIR, bin_name, "README.md", "LICENSE"}) or_return
+		// Use PowerShell Compress-Archive so Git's GNU tar on PATH cannot hijack ZIP creation.
+		ps_cmd := fmt.tprintf("Compress-Archive -Force -Path '%s/*' -DestinationPath '%s'", STAGE_DIR, latest_path)
+		run_cmd({"powershell", "-NoProfile", "-Command", ps_cmd}) or_return
 	} else {
 		latest_name := "lex-linux-x64.tar.gz"
 		versioned_name := fmt.tprintf("lex-%s-linux-x64.tar.gz", LEX_RELEASE_VERSION)

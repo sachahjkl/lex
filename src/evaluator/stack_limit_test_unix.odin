@@ -1,4 +1,4 @@
-#+build !freestanding
+#+build linux, darwin, freebsd, openbsd, netbsd
 package evaluator
 
 import "core:sys/posix"
