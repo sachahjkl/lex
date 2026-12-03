@@ -6,7 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 
-USAGE :: "usage: lextool check | build | test | docs_verify | site | ci"
+USAGE :: "usage: lextool check | build | test | docs_verify | site | package | ci"
 
 ALL_PACKAGES :: [?]string{
 	"src/blake3",
@@ -124,6 +124,8 @@ main :: proc() {
 		ok = docs_verify()
 	case "site":
 		ok = site()
+	case "package":
+		ok = package_release()
 	case "ci":
 		ok = run_ci()
 	case:

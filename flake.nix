@@ -1,6 +1,11 @@
 {
   description = "A typed, lazy expression and declaration language";
 
+  nixConfig = {
+    extra-substituters = ["https://cache.froment.software"];
+    extra-trusted-public-keys = ["homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg="];
+  };
+
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
     git-hooks = {

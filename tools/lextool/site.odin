@@ -18,7 +18,7 @@ SITE_CANONICAL_BASE :: "https://lex.modus.systems"
 GITHUB_REPO :: "https://github.com/sachahjkl/lex"
 
 @(rodata)
-SITE_SHARED := [?]string{"docs/logo.svg", "docs/wordmark.svg"}
+SITE_SHARED := [?]string{"docs/logo.svg", "docs/favicon.svg", "docs/wordmark.svg"}
 
 Page_Heading :: struct {
 	level: int,
@@ -555,10 +555,16 @@ site_highlight_body :: proc(body: string) -> string {
 		highlighted := lex_highlight_source(code)
 		fmt.sbprintf(&b, `<pre class="lex"><code>%s</code></pre>`, highlighted)
 
-		if exp, has_exp := extract_attr_local(attrs, "data-expect"); has_exp {
-			fmt.sbprintf(&b, "\n<div class=\"eval-out\"><span class=\"eval-out-label\">=&gt;</span><code>%s</code></div>", html_escape(exp))
-		} else if exp_json, has_json := extract_attr_local(attrs, "data-expect-json"); has_json {
-			fmt.sbprintf(&b, "\n<div class=\"eval-out\"><span class=\"eval-out-label\">json =&gt;</span><code>%s</code></div>", html_escape(exp_json))
+		inline_out := true
+		if inline_val, has_inline := extract_attr_local(attrs, "data-inline-out"); has_inline && inline_val == "false" {
+			inline_out = false
+		}
+		if inline_out {
+			if exp, has_exp := extract_attr_local(attrs, "data-expect"); has_exp {
+				fmt.sbprintf(&b, "\n<div class=\"eval-out\"><span class=\"eval-out-label\">=&gt;</span><code>%s</code></div>", html_escape(exp))
+			} else if exp_json, has_json := extract_attr_local(attrs, "data-expect-json"); has_json {
+				fmt.sbprintf(&b, "\n<div class=\"eval-out\"><span class=\"eval-out-label\">json =&gt;</span><code>%s</code></div>", html_escape(exp_json))
+			}
 		}
 		at = code_start + code_end_rel + len("</code></pre>")
 	}
@@ -740,9 +746,9 @@ site_canonical_url :: proc(page_path: string) -> string {
 site_render_tree :: proc(from_page: string, sections: []Site_Nav_Section) -> string {
 	b := strings.builder_make()
 	strings.write_string(&b, "<nav class=\"tree\" aria-label=\"Documentation\">\n<ul class=\"tree-sections\">\n")
-	for sec in sections {
+	for sec, idx in sections {
 		cur := from_page == sec.path ? ` aria-current="page"` : ""
-		fmt.sbprintf(&b, "<li>\n<a href=\"%s\"%s>%s</a>\n", site_href(from_page, sec.path), cur, html_escape(sec.title))
+		fmt.sbprintf(&b, "<li>\n<a href=\"%s\"%s><span><span class=\"tree-sec-num\">&sect;%d</span> %s</span></a>\n", site_href(from_page, sec.path), cur, idx + 1, html_escape(sec.title))
 		if len(sec.headings) > 0 {
 			strings.write_string(&b, "<ul class=\"tree-lines\">\n")
 			for h in sec.headings {
@@ -800,14 +806,14 @@ site_render_framed_page :: proc(spec: Site_Page_Spec, sections: []Site_Nav_Secti
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>%s</title>
 <meta name="description" content="%s">
-<meta name="theme-color" content="#f7f5ef">
+<meta name="theme-color" content="#f5f8f4">
 <link rel="canonical" href="%s">
 <meta property="og:site_name" content="Lex">
 <meta property="og:type" content="website">
 <meta property="og:title" content="%s">
 <meta property="og:description" content="%s">
 <meta property="og:url" content="%s">
-<link rel="icon" href="%slogo.svg" type="image/svg+xml">
+<link rel="icon" href="%sfavicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="%sstyle.css">
 <script src="%shints.js" defer></script>
 <script src="%snav.js" data-root="%s" defer></script>
@@ -839,7 +845,7 @@ site_render_framed_page :: proc(spec: Site_Page_Spec, sections: []Site_Nav_Secti
 
 	fmt.sbprintf(&b, `<header class="bar">
 <div class="bar-inner">
-<a class="bar-home" href="%s"><img src="%slogo.svg" width="24" height="24" alt="">Lex</a>
+<a class="bar-home" href="%s"><img src="%slogo.svg" width="28" height="30" alt="">Lex</a>
 <details class="bar-menu">
 <summary class="bar-menu-button" aria-label="Menu"><svg class="icon icon-menu" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16"/><path d="M4 6h16"/><path d="M4 18h16"/></svg><svg class="icon icon-close" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span class="bar-menu-name">Menu</span></summary>
 <div class="bar-menu-content">
@@ -912,13 +918,14 @@ site_render_framed_page :: proc(spec: Site_Page_Spec, sections: []Site_Nav_Secti
 
 	fmt.sbprintf(&b, `<footer class="foot">
 <div class="foot-inner">
-<span>Lex</span>
+<span class="foot-brand"><img src="%sfavicon.svg" width="18" height="19" alt="">Lex</span>
 <span><a href="%s">Language</a> &middot; <a href="%s">Stdlib</a> &middot; <a href="%s">Declarations</a> &middot; <a href="%s">Tools</a> &middot; <a href="%s">CLI</a> &middot; <a href="%s">Sources &amp; Credits</a> &middot; <a href="%s">For agents</a> &middot; <a href="%s">GitHub</a></span>
 </div>
 </footer>
 </body>
 </html>
 `,
+		root,
 		site_href(spec.path, "language/index.html"),
 		site_href(spec.path, "stdlib/index.html"),
 		site_href(spec.path, "declarations/index.html"),

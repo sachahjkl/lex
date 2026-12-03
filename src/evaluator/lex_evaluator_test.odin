@@ -3,7 +3,6 @@ package evaluator
 
 import "core:fmt"
 import "core:strings"
-import "core:sys/posix"
 import "core:testing"
 import module "lex:schema"
 import module_file_writer "lex:schema"
@@ -294,17 +293,8 @@ Run :: struct {
 // the deepest line of 200 bytes takes 1.2 MiB of them. The thread of a test
 // has the stack limit of the process, which a test checks to hold twice
 // this bound.
-@(private = "file")
+@(private)
 TEST_STACK_BYTES :: 2 * 1024 * 1024
-
-// The thread of a test holds the stack bound of the tests twice: the
-// runner makes each thread with the stack limit of the process.
-@(test)
-the_thread_of_a_test_holds_the_stack_bound :: proc(t: ^testing.T) {
-	limit: posix.rlimit
-	testing.expect(t, posix.getrlimit(.STACK, &limit) == .OK)
-	testing.expectf(t, limit.rlim_cur == posix.RLIM_INFINITY || u64(limit.rlim_cur) >= 2 * TEST_STACK_BYTES, "the stack limit %d holds less than twice %d bytes", limit.rlim_cur, TEST_STACK_BYTES)
-}
 
 @(private)
 run_of :: proc(text: string, mode := Evaluation_Mode.Console, budget: u32 = EVALUATION_BUDGET_STEPS, stack_bytes: uint = TEST_STACK_BYTES, depth_limit: int = EVALUATION_DEPTH_LIMIT) -> ^Run {

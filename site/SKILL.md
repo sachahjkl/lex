@@ -12,6 +12,12 @@ Lex is a typed, lazy expression and declaration language with one grammar, one p
 
 ## Quick Start and CLI
 
+Install a pre-built release (`lex-linux-x64.tar.gz`, `lex-windows-x64.zip`) from <https://github.com/sachahjkl/lex/releases> or run directly with Nix:
+
+```bash
+nix run github:sachahjkl/lex -- eval -e '1 MiB + 512 KiB'
+```
+
 ```bash
 lex eval file.lex [field_path] [--json]
 lex eval -e '1 MiB + 512 KiB'

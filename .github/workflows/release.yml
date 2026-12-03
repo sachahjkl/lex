@@ -1,0 +1,79 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
+      - name: Run full CI checks and tests
+        run: nix develop -c odin run tools/lextool -collection:lex=src -- ci
+      - name: Package Linux x64 release
+        run: nix develop -c odin run tools/lextool -collection:lex=src -- package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-x64
+          path: build/dist/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install Odin
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $url = "https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-windows-amd64-dev-2026-11a.zip"
+          Invoke-WebRequest -Uri $url -OutFile "odin.zip"
+          Expand-Archive -Path "odin.zip" -DestinationPath "C:\odin-extract" -Force
+          $odinDir = (Get-ChildItem -Path "C:\odin-extract" -Recurse -Filter "odin.exe" | Select-Object -First 1).DirectoryName
+          Add-Content -Path $env:GITHUB_PATH -Value $odinDir
+          & "$odinDir\odin.exe" version
+      - name: Run tests on Windows x64
+        shell: pwsh
+        run: odin run tools/lextool -collection:lex=src -- test
+      - name: Package Windows x64 release
+        shell: pwsh
+        run: odin run tools/lextool -collection:lex=src -- package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-x64
+          path: build/dist/*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "Lex $TAG" \
+              --generate-notes
+          fi

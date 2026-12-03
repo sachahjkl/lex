@@ -8,56 +8,144 @@
 </head>
 <body>
 <main>
-<header class="home-head">
-<img class="wordmark" src="wordmark.svg" alt="lex">
-<p class="tagline">A typed, lazy expression and declaration language.</p>
-<p class="home-lead">One grammar, one parser, and one bytecode evaluator for interactive lines and pure declarative files, with checked physical units, strict overrides, and canonical formatting.</p>
-</header>
+<section class="hero">
+<img class="hero-mark" src="logo.svg" width="104" height="112" alt="Lex">
+<h1 class="hero-title">Lex</h1>
+<p class="hero-tagline">A typed, lazy expression and declaration language.</p>
+<p class="hero-lead">One grammar, one parser, and one bytecode evaluator for interactive lines and pure declarative files, with checked physical units, strict overrides, and canonical formatting.</p>
+<div class="hero-actions">
+<a class="btn-primary" href="#download">Download v0.1.0</a>
+<a class="btn-secondary" href="./language/">Read the guide</a>
+</div>
+</section>
 
-<pre class="lex" data-expect="&quot;cache.modus.systems · 66048 KiB · 250 ms&quot;"><code>let
-  base = { host = "cache.modus.systems", memory = 64 MiB, timeout = 250 ms },
-  cfg  = base with { memory = base.memory + 512 KiB }
+<section class="split-card" aria-label="Evaluated Lex declaration example">
+<div class="split-pane">
+<div class="split-head">
+<span>Declaration &middot; cache.lex</span>
+<span>Pure mode</span>
+</div>
+<div class="split-body">
+<pre class="lex" data-inline-out="false" data-expect="described({ host = &quot;cache.modus.systems&quot;, memory = 66048 KiB, timeout = 250 ms }, { about = &quot;Object cache limits.&quot;, license = &quot;MIT&quot; })" data-expect-json="{&quot;$described&quot;:{&quot;value&quot;:{&quot;host&quot;:&quot;cache.modus.systems&quot;,&quot;memory&quot;:{&quot;$integer&quot;:&quot;66048&quot;,&quot;$unit&quot;:&quot;KiB&quot;},&quot;timeout&quot;:{&quot;$integer&quot;:&quot;250&quot;,&quot;$unit&quot;:&quot;ms&quot;}},&quot;description&quot;:{&quot;about&quot;:&quot;Object cache limits.&quot;,&quot;license&quot;:&quot;MIT&quot;}}}"><code>let
+  base = {
+    host    = "cache.modus.systems",
+    memory  = 64 MiB,
+    timeout = 250 ms,
+  },
+  tuned = base with {
+    memory = base.memory + 512 KiB,
+  }
 in
-  [cfg.host, "${cfg.memory}", "${cfg.timeout}"] |&gt; join_text(" · ")</code></pre>
+  described(tuned, {
+    about   = "Object cache limits.",
+    license = "MIT",
+  })</code></pre>
+</div>
+</div>
+<div class="split-pane split-pane-out">
+<div class="split-head">
+<span class="split-badge"><span class="split-dot" aria-hidden="true"></span>Evaluated output</span>
+<span>Verified by lex eval</span>
+</div>
+<div class="split-body">
+<div class="split-out-block">
+<span class="split-out-label">lex eval cache.lex</span>
+<code class="split-out-val">described({ host = "cache.modus.systems", memory = 66048 KiB, timeout = 250 ms }, { about = "Object cache limits.", license = "MIT" })</code>
+</div>
+<div class="split-out-block">
+<span class="split-out-label">lex eval cache.lex --json</span>
+<code class="split-out-val">{"$described":{"value":{"host":"cache.modus.systems","memory":{"$integer":"66048","$unit":"KiB"},"timeout":{"$integer":"250","$unit":"ms"}},"description":{"about":"Object cache limits.","license":"MIT"}}}</code>
+</div>
+</div>
+</div>
+</section>
 
-<ul class="home-index">
+<section class="codex-section" aria-labelledby="codex-heading">
+<p id="codex-heading" class="section-kicker">Documentation Codex</p>
+<ul class="codex-grid">
 <li>
-<a class="home-index-title" href="./language/">Language Reference</a>
-<p class="home-index-desc">Complete grammar, console and declaration evaluation modes, values, operators, destructuring, pattern matching, and refusals.</p>
+<a class="codex-card" href="./language/">
+<div class="codex-head"><span class="codex-num">&sect; 1</span><span class="codex-title">Language Reference</span></div>
+<p class="codex-desc">Grammar, console and declaration modes, checked values, strict <code>with</code> overrides, pattern matching, and refusals.</p>
+</a>
 </li>
 <li>
-<a class="home-index-title" href="./stdlib/">Standard Library &amp; Units</a>
-<p class="home-index-desc">Exact checked size and duration units and all 26 pure standard functions for lists, records, text, and assertions.</p>
+<a class="codex-card" href="./stdlib/">
+<div class="codex-head"><span class="codex-num">&sect; 2</span><span class="codex-title">Standard Library &amp; Units</span></div>
+<p class="codex-desc">Exact physical size and duration units and all 26 pure functions for lists, records, text, and assertions.</p>
+</a>
 </li>
 <li>
-<a class="home-index-title" href="./declarations/">Declarations &amp; Metadata</a>
-<p class="home-index-desc">Lazy <code>lexicon</code>, <code>plan</code>, and <code>recipe</code> graphs, <code>described</code> metadata, SPDX license validation, and canonical <code>pins.lex</code>.</p>
+<a class="codex-card" href="./declarations/">
+<div class="codex-head"><span class="codex-num">&sect; 3</span><span class="codex-title">Declarations &amp; Metadata</span></div>
+<p class="codex-desc">Lazy <code>lexicon</code>, <code>plan</code>, and <code>recipe</code> graphs, <code>described</code> metadata, offline SPDX validation, and canonical <code>pins.lex</code>.</p>
+</a>
 </li>
 <li>
-<a class="home-index-title" href="./tools/">Formatting &amp; Linting</a>
-<p class="home-index-desc">Idempotent canonical source formatting with <code>lex fmt</code> and two-pass static diagnostics with <code>lex lint</code>.</p>
+<a class="codex-card" href="./tools/">
+<div class="codex-head"><span class="codex-num">&sect; 4</span><span class="codex-title">Formatting &amp; Linting</span></div>
+<p class="codex-desc">Idempotent canonical formatting with <code>lex fmt</code> and two-pass static diagnostics with <code>lex lint</code>.</p>
+</a>
 </li>
 <li>
-<a class="home-index-title" href="./cli/">CLI &amp; Embedding</a>
-<p class="home-index-desc">The standalone <code>lex</code> command, lossless JSON projection with <code>--json</code>, and embedding the freestanding packages.</p>
+<a class="codex-card" href="./cli/">
+<div class="codex-head"><span class="codex-num">&sect; 5</span><span class="codex-title">CLI &amp; Embedding</span></div>
+<p class="codex-desc">Standalone <code>lex</code> commands, lossless JSON projection, and embedding the freestanding packages.</p>
+</a>
 </li>
 <li>
-<a class="home-index-title" href="./sources.html">Sources &amp; Credits</a>
-<p class="home-index-desc">Language lineages, virtual machine engineering, cryptography, refused designs, typography, and licenses.</p>
+<a class="codex-card" href="./sources.html">
+<div class="codex-head"><span class="codex-num">&sect; 6</span><span class="codex-title">Sources &amp; Credits</span></div>
+<p class="codex-desc">Language lineages, VM engineering, cryptography, refused designs, typography, and licenses.</p>
+</a>
 </li>
 </ul>
+</section>
 
-<section class="home-build" aria-labelledby="build-from-source">
-<h2 id="build-from-source">Build from source</h2>
-<p class="home-build-note">Pre-1.0. Source is on <a href="https://github.com/sachahjkl/lex">GitHub</a>.</p>
+<section id="download" class="download-section" aria-labelledby="download-heading">
+<div class="download-head">
+<h2 id="download-heading">Download</h2>
+<span class="download-meta">Standalone binaries &middot; <a href="https://github.com/sachahjkl/lex/releases">All releases &amp; SHA-256</a></span>
+</div>
+<div class="download-grid">
+<a class="download-card" href="https://github.com/sachahjkl/lex/releases/latest/download/lex-linux-x64.tar.gz">
+<span class="download-plat">Linux x86-64</span>
+<span class="download-file">lex-linux-x64.tar.gz</span>
+<span class="download-sub">Standalone binary, README, and MIT license</span>
+</a>
+<a class="download-card" href="https://github.com/sachahjkl/lex/releases/latest/download/lex-windows-x64.zip">
+<span class="download-plat">Windows x86-64</span>
+<span class="download-file">lex-windows-x64.zip</span>
+<span class="download-sub">Native <code>lex.exe</code>, README, and MIT license</span>
+</a>
+<div class="download-card">
+<span class="download-plat">Nix Flake</span>
+<span class="download-file">nix run github:sachahjkl/lex</span>
+<span class="download-sub">Pre-built via <code>cache.froment.software</code></span>
+</div>
+</div>
+</section>
+
+<section class="home-band" aria-label="Build and CLI quick start">
+<div>
+<h2>Build from source</h2>
+<p>Pre-1.0 standalone toolchain. Source on <a href="https://github.com/sachahjkl/lex">GitHub</a>.</p>
 <pre><code>nix develop
 odin run tools/lextool -collection:lex=src -- build
-./build/lex eval -e '1 MiB + 512 KiB'</code></pre>
+odin run tools/lextool -collection:lex=src -- test</code></pre>
+</div>
+<div>
+<h2>Run from the command line</h2>
+<p>Evaluate declarations, project JSON, format, and lint.</p>
+<pre><code>lex eval -e '1 MiB + 512 KiB'
+lex eval cache.lex --json
+lex fmt --check cache.lex &amp;&amp; lex lint cache.lex</code></pre>
+</div>
 </section>
 
 <section class="agent-section" aria-labelledby="for-agents">
 <h2 id="for-agents" class="agent-heading"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span>For agents</span></h2>
-<p>Point your coding agent at the evaluator-verified <a href="./SKILL.md"><code>SKILL.md</code></a> before writing or editing Lex expressions and <code>.lex</code> files.</p>
+<p class="agent-note">Point your coding agent at the evaluator-verified <a href="./SKILL.md"><code>SKILL.md</code></a> before writing or editing Lex expressions and <code>.lex</code> files.</p>
 <div class="agent-box">
 <pre class="agent-prompt"><code id="agent-prompt-text">Read https://lex.modus.systems/SKILL.md before writing or editing Lex code or .lex files. Follow its syntax, unit, and strict `with` rules, and verify files with `lex fmt --check`, `lex lint`, and `lex eval`.</code></pre>
 <div class="agent-actions">

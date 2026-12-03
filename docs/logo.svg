@@ -1,6 +1,160 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg viewBox="0 0 360 360" width="360" height="360" version="1.1" xmlns="http://www.w3.org/2000/svg">
-  <rect x="5" y="5" width="350" height="350" rx="28" fill="#ffffff" stroke="#141414" stroke-width="10"/>
-  <path d="M 118 86 L 118 274" fill="none" stroke="#141414" stroke-width="24" stroke-linecap="round"/>
-  <path d="M 168 106 L 266 180 L 168 254" fill="none" stroke="#b3261e" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 276" width="256" height="276" role="img" aria-label="Lex">
+  <defs>
+    <linearGradient id="lex-peel" x1="16%" y1="95%" x2="88%" y2="12%">
+      <stop offset="0%" stop-color="#173D2D"/>
+      <stop offset="45%" stop-color="#297349"/>
+      <stop offset="82%" stop-color="#52A854"/>
+      <stop offset="100%" stop-color="#75C75D"/>
+    </linearGradient>
+    <linearGradient id="lex-leaf" x1="8%" y1="92%" x2="94%" y2="8%">
+      <stop offset="0%" stop-color="#19402F"/>
+      <stop offset="48%" stop-color="#2F8050"/>
+      <stop offset="100%" stop-color="#78C960"/>
+    </linearGradient>
+    <linearGradient id="lex-stem" x1="45%" y1="100%" x2="55%" y2="0%">
+      <stop offset="0%" stop-color="#153627"/>
+      <stop offset="100%" stop-color="#27573F"/>
+    </linearGradient>
+    <linearGradient id="lex-core" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#CFE0D1"/>
+      <stop offset="50%" stop-color="#C0D5C2"/>
+      <stop offset="100%" stop-color="#B5CCB7"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Curved dark forest-pine stem -->
+  <path d="M 124 91 C 122 70, 113 53, 102 39 C 99.5 35.5, 105 29.5, 110 33 C 121 44, 130 65, 132.5 90 Z"
+        fill="url(#lex-stem)"/>
+
+  <!-- Crisp green-gradient botanical leaf -->
+  <path d="M 130.5 76 C 131 44, 156 21, 194 20 C 192 55, 168 78, 133.5 79 Z"
+        fill="url(#lex-leaf)"/>
+  <!-- Subtle leaf center vein -->
+  <path d="M 135 74 C 148 61, 163 48, 179 35.5"
+        fill="none" stroke="#163829" stroke-width="2.4" stroke-linecap="round" opacity="0.52"/>
+
+  <!-- Outer halved apple silhouette (open, zero box) -->
+  <path d="M 128 90
+           C 113 77, 85 73, 61 85
+           C 33 99, 19 133, 24 170
+           C 29 213, 58 250, 90 257
+           C 107 260, 119 253, 128 244
+           C 137 253, 149 260, 166 257
+           C 198 250, 227 213, 232 170
+           C 237 133, 223 99, 195 85
+           C 171 73, 143 77, 128 90 Z"
+        fill="url(#lex-peel)"/>
+
+  <!-- Warm pale cream apple flesh interior -->
+  <path d="M 128 110
+           C 118 93, 95 85, 72 95
+           C 47 106, 35 136, 39 169
+           C 44 205, 68 238, 95 244
+           C 108 247, 119 240, 128 228
+           C 137 240, 148 247, 161 244
+           C 188 238, 212 205, 217 169
+           C 221 136, 209 106, 184 95
+           C 161 85, 138 93, 128 110 Z"
+        fill="#F9FBF6"/>
+
+  <!-- Silky hourglass sage core flowing softly from top crease to bottom notch -->
+  <path d="M 128 103
+           C 124 126, 97 142, 97 174
+           C 97 205, 124 218, 128 236
+           C 132 218, 159 205, 159 174
+           C 159 142, 132 126, 128 103 Z"
+        fill="url(#lex-core)"/>
+
+  <!-- Classical serif § law glyph floating cleanly inside the sage core -->
+  <g fill="#183D2C" transform="translate(128 175) scale(0.95) translate(-128 -178.5)">
+    <path d="M 131.5 141
+             C 122 141, 115 146.5, 115 154.5
+             C 115 160.2, 118.4 164.2, 123.5 167
+             C 117.6 170.2, 113.8 175.2, 113.8 181.6
+             C 113.8 187.8, 117.4 192.2, 124 195.8
+             C 129.8 199, 134 201.4, 134 205.6
+             C 134 209.6, 130.6 212.2, 126 212.2
+             C 122.4 212.2, 119.6 210.4, 119.2 207.8
+             C 121.6 207.4, 123.4 205.5, 123.4 203.1
+             C 123.4 200.4, 121.3 198.4, 118.6 198.4
+             C 115.6 198.4, 113.4 200.8, 113.4 204.2
+             C 113.4 211.2, 119.6 216.5, 128.5 216.5
+             C 138 216.5, 144.8 210.8, 144.8 202.8
+             C 144.8 197.2, 141.6 193.1, 136.4 190.2
+             C 142.4 187.1, 146.2 182.1, 146.2 175.8
+             C 146.2 169.5, 142.4 165, 135.8 161.4
+             C 130 158.2, 125.8 155.8, 125.8 151.6
+             C 125.8 147.8, 129 145.3, 133.4 145.3
+             C 136.8 145.3, 139.4 147, 139.8 149.4
+             C 137.4 149.8, 135.8 151.7, 135.8 154
+             C 135.8 156.6, 137.9 158.6, 140.5 158.6
+             C 143.5 158.6, 145.6 156.2, 145.6 152.9
+             C 145.6 146, 139.6 141, 131.5 141 Z
+             M 129.2 170.3
+             C 134.8 173.4, 137.2 175.8, 137.2 179.4
+             C 137.2 182.6, 134.8 185.2, 130.8 187.1
+             C 125.2 184, 122.8 181.6, 122.8 178
+             C 122.8 174.8, 125.2 172.2, 129.2 170.3 Z"
+          fill-rule="evenodd"/>
+  </g>
+
+  <!-- 6 varied organic calligraphic manuscript strokes (3 left, 3 right) -->
+  <!-- Left 1 (top): tall graceful slanted loop trailing into two soft low ripples -->
+  <path d="M 55 141
+           C 64 140, 74 127, 79 117
+           C 81 113, 77 112, 74 117
+           C 69.5 125, 65.5 139, 68 144
+           C 70.5 148, 78 137, 82.5 134
+           C 86 132, 85 141, 90 140
+           C 94 139, 97 136, 100 136"
+        fill="none" stroke="#183D2C" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Left 2 (mid): crisp calligraphic flourish with brief descender and rising finish -->
+  <path d="M 50 175
+           C 57 174, 64 163, 67.5 155
+           C 69 152, 65.5 152, 63.5 156
+           C 60 164, 58 178, 61 183
+           C 64 187, 71 171, 75 170
+           C 78.5 169, 77.5 178, 82 177
+           C 86 176, 89 164, 92 160
+           C 93.5 158, 90.5 169, 93 176"
+        fill="none" stroke="#214B37" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Left 3 (bottom): lighter moss ink, single airy loop into calm horizontal flow -->
+  <path d="M 63 206
+           C 70 205, 76 196, 79 191
+           C 80.5 188, 77.5 188, 76 191.5
+           C 73 198, 71.5 207, 75 210
+           C 78.5 213, 84 203, 88 204
+           C 92 205, 95 205, 103 202.5"
+        fill="none" stroke="#6E9279" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Right 1 (top): brisk upward flourish settling into a sweeping ribbon -->
+  <path d="M 157 136
+           C 163 134, 169 124, 173 122
+           C 176 120.5, 170.5 135, 173.5 139
+           C 176.5 142.5, 184 129, 188.5 129
+           C 192.5 129, 190.5 138, 195.5 138
+           C 200 138, 204 132, 207 132"
+        fill="none" stroke="#183D2C" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Right 2 (mid): lighter sage ink, tall slanted crest and gentle undulating trail -->
+  <path d="M 164 174
+           C 169 171, 174 160, 178.5 155
+           C 180.5 153, 176 171, 179 176
+           C 182 180, 189 166, 194 167
+           C 198 168, 198 176, 203 174
+           C 206.5 172.5, 209 169.5, 212 170"
+        fill="none" stroke="#6E9279" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Right 3 (bottom): mid-sage ink, slanted teardrop loop flowing into soft peak -->
+  <path d="M 157 205
+           C 164 204, 170 195, 173 189
+           C 174.5 186, 171.5 186, 169.5 190
+           C 166.5 197, 165.5 207, 169.5 210
+           C 173.5 213, 179 201, 183.5 201
+           C 187 201, 186.5 208.5, 191 208.5
+           C 195 208.5, 198 202.5, 201 201.5"
+        fill="none" stroke="#456F58" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

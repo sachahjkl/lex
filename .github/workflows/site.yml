@@ -7,6 +7,7 @@ on:
     paths:
       - "site/**"
       - "docs/logo.svg"
+      - "docs/favicon.svg"
       - "docs/wordmark.svg"
       - "src/**"
       - "tools/lextool/**"

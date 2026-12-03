@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/wordmark.svg" width="320" alt="lex"></p>
+<p align="center"><img src="docs/wordmark.svg" width="300" alt="Lex"></p>
 
 A typed, lazy expression and declaration language.
 
@@ -20,7 +20,13 @@ $ lex eval example.lex
 - Strict override-only `with`, record destructuring, pattern `match`, safe `??` fallback, `|>` pipelines, and `described` metadata.
 - Canonical source formatter (`lex fmt`), static linter (`lex lint`), and deterministic JSON projection (`lex eval --json`).
 
-## Build
+## Download
+
+- Linux x86-64: [lex-linux-x64.tar.gz](https://github.com/sachahjkl/lex/releases/latest/download/lex-linux-x64.tar.gz)
+- Windows x86-64: [lex-windows-x64.zip](https://github.com/sachahjkl/lex/releases/latest/download/lex-windows-x64.zip)
+- Nix: `nix run github:sachahjkl/lex`
+
+## Build from source
 
 ```
 nix develop
