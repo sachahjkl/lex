@@ -593,7 +593,7 @@ site_read_source_page :: proc(file_path: string, extract_headings: bool) -> (pag
 		return {}, false
 	}
 	text := string(raw)
-	page.title = html_extract_tag(text, "<title>", "</title>")
+	page.title = html_unescape(html_extract_tag(text, "<title>", "</title>"))
 	page.description = html_extract_meta_desc(text)
 	body := html_extract_tag(text, "<main>", "</main>")
 	if body == "" {
@@ -799,6 +799,10 @@ site_render_framed_page :: proc(spec: Site_Page_Spec, sections: []Site_Nav_Secti
 	canonical := site_canonical_url(spec.path)
 	layout_cls := spec.is_doc ? "layout-documentation" : "layout-presentation"
 
+	title_esc := html_escape(spec.title)
+	desc_esc := html_escape(spec.description)
+	og_image := fmt.tprintf("%s/og.png", SITE_CANONICAL_BASE)
+
 	fmt.sbprintf(&b, `<!doctype html>
 <html lang="en">
 <head>
@@ -808,11 +812,19 @@ site_render_framed_page :: proc(spec: Site_Page_Spec, sections: []Site_Nav_Secti
 <meta name="description" content="%s">
 <meta name="theme-color" content="#f5f8f4">
 <link rel="canonical" href="%s">
-<meta property="og:site_name" content="Lex">
+<meta property="og:site_name" content="Lex Programming Language">
 <meta property="og:type" content="website">
 <meta property="og:title" content="%s">
 <meta property="og:description" content="%s">
 <meta property="og:url" content="%s">
+<meta property="og:image" content="%s">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Lex Programming Language">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="%s">
+<meta name="twitter:description" content="%s">
+<meta name="twitter:image" content="%s">
 <link rel="icon" href="%sfavicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="%sstyle.css">
 <script src="%shints.js" defer></script>
@@ -821,12 +833,16 @@ site_render_framed_page :: proc(spec: Site_Page_Spec, sections: []Site_Nav_Secti
 <body class="section-%s %s">
 <a class="skip" href="#content">Skip to the content</a>
 `,
-		html_escape(spec.title),
-		html_escape(spec.description),
+		title_esc,
+		desc_esc,
 		canonical,
-		html_escape(spec.title),
-		html_escape(spec.description),
+		title_esc,
+		desc_esc,
 		canonical,
+		og_image,
+		title_esc,
+		desc_esc,
+		og_image,
 		root,
 		root,
 		root,
