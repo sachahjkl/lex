@@ -218,8 +218,9 @@ site :: proc(arena: ^memory.Arena) -> bool {
 	}
 
 	// 3. Write all framed HTML pages.
+	commit_sha := site_read_git_commit(arena)
 	for spec in pages {
-		rendered := site_render_framed_page(arena, spec, nav_sections[:])
+		rendered := site_render_framed_page(arena, spec, nav_sections[:], commit_sha)
 		out_path, op_ok := path.join(arena, SITE_OUTPUT, spec.path)
 		if !op_ok do return false
 		if !make_directory_all(path.parent(out_path)) {
@@ -908,7 +909,72 @@ site_render_outline_headings :: proc(arena: ^memory.Arena, headings: []Page_Head
 	return strings.builder_to_string(&b)
 }
 
-site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sections: []Site_Nav_Section) -> string {
+site_is_hex_sha :: proc "contextless" (sha: string) -> bool {
+	if len(sha) < 12 do return false
+	for ch in transmute([]u8)sha {
+		is_hex := (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+		if !is_hex do return false
+	}
+	return true
+}
+
+site_lookup_packed_ref :: proc(arena: ^memory.Arena, packed_path: string, ref_name: string) -> string {
+	raw, ok := os.read_entire_file(arena, packed_path)
+	if !ok do return ""
+	text := transmute(string)raw
+	pos := 0
+	for pos < len(text) {
+		end := pos
+		for end < len(text) && text[end] != '\n' do end += 1
+		line := strings.trim_space(text[pos:end])
+		pos = end + 1
+		if len(line) == 0 || line[0] == '#' || line[0] == '^' do continue
+		sp := strings.index_byte(line, ' ')
+		if sp <= 0 do continue
+		sha := line[:sp]
+		name := strings.trim_space(line[sp + 1:])
+		if name == ref_name && site_is_hex_sha(sha) {
+			return sha
+		}
+	}
+	return ""
+}
+
+site_read_git_commit :: proc(arena: ^memory.Arena) -> string {
+	git_dir := ".git"
+	if !os.is_directory(git_dir) {
+		raw, r_ok := os.read_entire_file(arena, git_dir)
+		if !r_ok do return ""
+		line := strings.trim_space(transmute(string)raw)
+		if !strings.has_prefix(line, "gitdir:") do return ""
+		target := strings.trim_space(line[7:])
+		if len(target) == 0 do return ""
+		git_dir = target
+	}
+	head_path, h_ok := path.join(arena, git_dir, "HEAD")
+	if !h_ok do return ""
+	head_raw, hr_ok := os.read_entire_file(arena, head_path)
+	if !hr_ok do return ""
+	head := strings.trim_space(transmute(string)head_raw)
+	if !strings.has_prefix(head, "ref:") {
+		return head if site_is_hex_sha(head) else ""
+	}
+	ref_name := strings.trim_space(head[4:])
+	if len(ref_name) == 0 do return ""
+	if ref_path, rp_ok := path.join(arena, git_dir, ref_name); rp_ok {
+		if ref_raw, rr_ok := os.read_entire_file(arena, ref_path); rr_ok {
+			sha := strings.trim_space(transmute(string)ref_raw)
+			if site_is_hex_sha(sha) do return sha
+		}
+	}
+	if packed_path, pp_ok := path.join(arena, git_dir, "packed-refs"); pp_ok {
+		sha := site_lookup_packed_ref(arena, packed_path, ref_name)
+		if len(sha) > 0 do return sha
+	}
+	return ""
+}
+
+site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sections: []Site_Nav_Section, commit_sha: string) -> string {
 	b := strings.builder_make(arena)
 	root := site_root_prefix(arena, spec.path)
 	canonical := site_canonical_url(arena, spec.path)
@@ -1016,23 +1082,24 @@ site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sect
 		_ = strings.builder_append_string(&b, "\n</main>\n")
 	}
 
-	foot_args := [9]format.Value{
-		format.value(root),
-		format.value(site_href(arena, spec.path, "language/index.html")),
-		format.value(site_href(arena, spec.path, "stdlib/index.html")),
-		format.value(site_href(arena, spec.path, "declarations/index.html")),
-		format.value(site_href(arena, spec.path, "tools/index.html")),
-		format.value(site_href(arena, spec.path, "cli/index.html")),
-		format.value(site_href(arena, spec.path, "sources.html")),
-		format.value(site_href(arena, spec.path, "SKILL.md")),
-		format.value(GITHUB_REPO),
+	sources_href := site_href(arena, spec.path, "sources.html")
+	_ = strings.builder_append_string(&b, "<footer class=\"foot\">\n<div class=\"foot-inner\">\n<p class=\"foot-maker\"><span class=\"foot-maker-brand\">Lex</span> &middot; by <span class=\"maker\"><img src=\"")
+	_ = strings.builder_append_string(&b, root)
+	_ = strings.builder_append_string(&b, "froment_software.png\" width=\"16\" height=\"16\" alt=\"\"><a href=\"https://froment.software\">Froment Software</a></span></p>\n<p class=\"foot-meta\"><a href=\"https://github.com/sachahjkl/lex/releases\">v")
+	_ = strings.builder_append_string(&b, LEX_RELEASE_VERSION)
+	_ = strings.builder_append_string(&b, "</a>")
+	if len(commit_sha) >= 12 {
+		_ = strings.builder_append_string(&b, " &middot; commit <a href=\"https://github.com/sachahjkl/lex/commit/")
+		_ = strings.builder_append_string(&b, commit_sha)
+		_ = strings.builder_append_string(&b, "\"><code>")
+		_ = strings.builder_append_string(&b, commit_sha[:12])
+		_ = strings.builder_append_string(&b, "</code></a>")
 	}
-	foot_html, _ := format.format_arena(
-		arena,
-		"<footer class=\"foot\">\n<div class=\"foot-inner\">\n<span class=\"foot-brand\"><img src=\"{0}favicon.svg\" width=\"18\" height=\"19\" alt=\"\">Lex</span>\n<span><a href=\"{1}\">Language</a> &middot; <a href=\"{2}\">Stdlib</a> &middot; <a href=\"{3}\">Declarations</a> &middot; <a href=\"{4}\">Tools</a> &middot; <a href=\"{5}\">CLI</a> &middot; <a href=\"{6}\">Sources &amp; Credits</a> &middot; <a href=\"{7}\">For agents</a> &middot; <a href=\"{8}\">GitHub</a></span>\n</div>\n</footer>\n</body>\n</html>\n",
-		foot_args[:],
-	)
-	_ = strings.builder_append_string(&b, foot_html)
+	_ = strings.builder_append_string(&b, " &middot; <a href=\"")
+	_ = strings.builder_append_string(&b, GITHUB_REPO)
+	_ = strings.builder_append_string(&b, "\">GitHub</a> &middot; <a href=\"")
+	_ = strings.builder_append_string(&b, sources_href)
+	_ = strings.builder_append_string(&b, "\">Sources &amp; licenses</a></p>\n</div>\n</footer>\n</body>\n</html>\n")
 	return strings.builder_to_string(&b)
 }
 

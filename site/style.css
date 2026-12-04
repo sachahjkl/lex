@@ -1082,6 +1082,7 @@ tr:last-child td { border-bottom: none; }
 .neighbours-next { margin-left: auto; }
 
 .foot {
+	margin-top: 3.5rem;
 	border-top: 1px solid var(--rule);
 	color: var(--ink-muted);
 	font-size: 0.86rem;
@@ -1090,31 +1091,48 @@ tr:last-child td { border-bottom: none; }
 .foot-inner {
 	max-width: 68rem;
 	margin: 0 auto;
-	padding: 1.2rem 1.5rem 2.4rem;
+	padding: 1.25rem 1.5rem 2.4rem;
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.6rem 1.25rem;
+	flex-direction: column;
+	gap: 0.35rem;
 }
 
 .layout-documentation .foot-inner {
 	max-width: none;
-	padding: 1.2rem 1.75rem 2.4rem;
+	padding: 1.25rem 1.75rem 2.4rem;
 }
 
-.foot-brand {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.45rem;
+.foot p { margin: 0; }
+
+.foot-maker-brand {
 	font: 500 0.98rem/1 var(--display);
 	color: var(--ink);
 }
 
-.foot-brand img { display: block; width: 18px; height: 19px; }
+.maker { white-space: nowrap; }
+
+.maker img {
+	display: inline-block;
+	width: 16px;
+	height: 16px;
+	margin: 0 6px 0 2px;
+	vertical-align: -3px;
+}
+
+.foot .maker a {
+	color: var(--ink);
+	font-weight: 700;
+	text-decoration: none;
+}
+
+.foot .maker a:hover {
+	color: var(--accent);
+	text-decoration: underline;
+}
 
 .foot a { color: var(--ink-muted); text-decoration-color: var(--rule-strong); }
 .foot a:hover { color: var(--accent); text-decoration-color: var(--accent); }
+.foot code { font-size: 0.85em; }
 
 @media (max-width: 600px) {
 	body { font-size: 15.5px; }
