@@ -617,7 +617,7 @@ output_writer_start :: proc "contextless" (buffer: []u8, header: Output_Header) 
 	return writer
 }
 
-output_write_u8 :: proc "contextless" (output_writer: ^Output_Writer, value: u8) {
+output_write_u8 :: #force_inline proc "contextless" (output_writer: ^Output_Writer, value: u8) {
 	if output_writer.overflow || output_writer.written + 1 > len(output_writer.buffer) {
 		output_writer.overflow = true
 		return
@@ -626,7 +626,7 @@ output_write_u8 :: proc "contextless" (output_writer: ^Output_Writer, value: u8)
 	output_writer.written += 1
 }
 
-output_write_u32 :: proc "contextless" (writer: ^Output_Writer, value: u32) {
+output_write_u32 :: #force_inline proc "contextless" (writer: ^Output_Writer, value: u32) {
 	if writer.overflow || writer.written + 4 > len(writer.buffer) {
 		writer.overflow = true
 		return
@@ -635,7 +635,7 @@ output_write_u32 :: proc "contextless" (writer: ^Output_Writer, value: u32) {
 	writer.written += 4
 }
 
-output_write_i64 :: proc "contextless" (writer: ^Output_Writer, value: i64) {
+output_write_i64 :: #force_inline proc "contextless" (writer: ^Output_Writer, value: i64) {
 	if writer.overflow || writer.written + 8 > len(writer.buffer) {
 		writer.overflow = true
 		return
@@ -783,7 +783,7 @@ output_read_header :: proc "contextless" (bytes: []u8) -> (header: Output_Header
 	return header, {bytes = bytes, offset = OUTPUT_HEADER_BYTES}, .None
 }
 
-output_read_u8 :: proc "contextless" (reader: ^Output_Reader) -> (value: u8, refusal: Output_Refusal) {
+output_read_u8 :: #force_inline proc "contextless" (reader: ^Output_Reader) -> (value: u8, refusal: Output_Refusal) {
 	if reader.offset + 1 > len(reader.bytes) {
 		return 0, .Truncated
 	}
@@ -792,7 +792,7 @@ output_read_u8 :: proc "contextless" (reader: ^Output_Reader) -> (value: u8, ref
 	return value, .None
 }
 
-output_read_u32 :: proc "contextless" (reader: ^Output_Reader) -> (value: u32, refusal: Output_Refusal) {
+output_read_u32 :: #force_inline proc "contextless" (reader: ^Output_Reader) -> (value: u32, refusal: Output_Refusal) {
 	if reader.offset + 4 > len(reader.bytes) {
 		return 0, .Truncated
 	}
@@ -801,7 +801,7 @@ output_read_u32 :: proc "contextless" (reader: ^Output_Reader) -> (value: u32, r
 	return value, .None
 }
 
-output_read_i64 :: proc "contextless" (reader: ^Output_Reader) -> (value: i64, refusal: Output_Refusal) {
+output_read_i64 :: #force_inline proc "contextless" (reader: ^Output_Reader) -> (value: i64, refusal: Output_Refusal) {
 	if reader.offset + 8 > len(reader.bytes) {
 		return 0, .Truncated
 	}
@@ -847,13 +847,16 @@ output_read_string :: proc "contextless" (reader: ^Output_Reader) -> (text: stri
 	return string(slice), .None
 }
 
-output_read_tag :: proc "contextless" (reader: ^Output_Reader) -> (tag: Value_Tag, refusal: Output_Refusal) {
+// Value_Tag is contiguous 1..19; check at compile time so output_read_tag can
+// validate in O(1) without scanning every enum variant per value.
+#assert(int(Value_Tag.Integer) == 1 && int(Value_Tag.Flag_Set) == 19 && len(Value_Tag) == 19)
+
+output_read_tag :: #force_inline proc "contextless" (reader: ^Output_Reader) -> (tag: Value_Tag, refusal: Output_Refusal) {
 	word := output_read_u8(reader) or_return
-	member, ok := enum_word.member_of_word(Value_Tag, u64(word))
-	if !ok {
+	if word < u8(Value_Tag.Integer) || word > u8(Value_Tag.Flag_Set) {
 		return .Integer, .Unknown_Value_Tag
 	}
-	return member, .None
+	return Value_Tag(word), .None
 }
 
 // output_validate validates an entire serialized output buffer from header

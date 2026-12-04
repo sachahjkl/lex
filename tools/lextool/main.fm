@@ -28,7 +28,7 @@ ALL_PACKAGES :: [15]string{
 }
 
 build_cli :: proc(arena: ^memory.Arena, release: bool, target_windows: bool) -> bool {
-	if !commands.make_directory_all(arena, "build") {
+	if !commands.make_directory_all("build") {
 		commands.write_stderr("lextool: cannot create build/\n")
 		return false
 	}

@@ -5,7 +5,6 @@ import "formula:collections"
 import "formula:format"
 import "formula:memory"
 import "formula:os"
-import "formula:path"
 import "formula:sort"
 import "formula:strings"
 
@@ -48,40 +47,18 @@ entries_sorted :: proc(arena: ^memory.Arena, folder: string) -> (entries: []os.D
 	return entries, true
 }
 
-make_directory_all :: proc(arena: ^memory.Arena, dir_path: string) -> bool {
-	if len(dir_path) == 0 || dir_path == "." || os.is_directory(dir_path) {
+make_directory_all :: proc(dir_path: string) -> bool {
+	if len(dir_path) == 0 || dir_path == "." {
 		return true
 	}
-	parent_dir := path.parent(dir_path)
-	if len(parent_dir) > 0 && parent_dir != dir_path && parent_dir != "." {
-		if !make_directory_all(arena, parent_dir) {
-			return false
-		}
-	}
-	if os.is_directory(dir_path) {
-		return true
-	}
-	return os.make_directory(dir_path)
+	return os.make_directory_all(dir_path)
 }
 
-remove_tree :: proc(arena: ^memory.Arena, target: string) -> bool {
+remove_tree :: proc(target: string) -> bool {
 	if len(target) == 0 || !os.path_exists(target) {
 		return true
 	}
-	if !os.is_directory(target) {
-		return os.remove_file(target)
-	}
-	when os.USE_WINDOWS {
-		cmd := [5]string{"/c", "rmdir", "/s", "/q", target}
-		code, ok := os.run_process(arena, "cmd", cmd[:])
-		return ok && code == 0
-	} else when os.USE_LINUX {
-		cmd := [2]string{"-rf", target}
-		code, ok := os.run_process(arena, "rm", cmd[:])
-		return ok && code == 0
-	} else {
-		return false
-	}
+	return os.remove_tree(target)
 }
 
 copy_raw :: proc(arena: ^memory.Arena, from: string, to: string) -> bool {

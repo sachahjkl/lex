@@ -1547,7 +1547,7 @@ thunk_cycle_name :: proc "contextless" (eval: ^Evaluation, th: ^Thunk) -> string
 // vm_return_to_caller pops the top frame, stores `result` into its return_thunk
 // (if any) and into caller's dst_reg (or eval.last_result at target_depth).
 @(private)
-vm_return_to_caller :: proc "contextless" (eval: ^Evaluation, target_depth: int, result: Value) {
+vm_return_to_caller :: #force_inline proc "contextless" (eval: ^Evaluation, target_depth: int, result: Value) {
 	eval.frame_count -= 1
 	popped := &eval.frames[eval.frame_count]
 	eval.reg_top = popped.reg_base
@@ -1563,6 +1563,75 @@ vm_return_to_caller :: proc "contextless" (eval: ^Evaluation, target_depth: int,
 		caller := &eval.frames[eval.frame_count - 1]
 		eval.reg_stack[int(caller.reg_base) + int(popped.dst_reg)] = result
 	}
+}
+
+// Cold path for Call / Tail_Call when arity differs or parameter annotations
+// require validation/defaults. Kept out of vm_run so the hot call path never
+// reserves or zeroes a `prepared` stack buffer.
+@(private)
+vm_call_slow :: proc "contextless" (
+	eval: ^Evaluation,
+	frame: ^VM_Frame,
+	op: Opcode,
+	cl: Closure,
+	cproto: ^Proto,
+	raw_args: []Value,
+	a: int,
+	reg_base: int,
+	node_idx: lex_parser.Node_Index,
+) -> bool {
+	pcount := int(cproto.param_count)
+	argc := len(raw_args)
+	if !fn_arity_accepts_positional(cproto, argc) {
+		refuse(eval, {refusal = .Function_Arguments, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left = i64(argc), right = i64(cproto.param_count)})
+		return false
+	}
+	prepared: [lex_parser.ARGUMENT_CAPACITY]Value
+	if !vm_prepare_fn_args(eval, cl, cproto, raw_args, nil, prepared[:pcount], frame.chunk_id, node_idx, node_text_in_chunk(eval, frame.chunk_id, node_idx)) {
+		return false
+	}
+	call_args := prepared[:pcount]
+	eval.call_count += 1
+	if eval.profile != nil {
+		eval.profile.calls_total += 1
+	}
+	if op == .Tail_Call {
+		if eval.profile != nil {
+			eval.profile.tail_calls_total += 1
+		}
+		need_regs := u32(max(int(cproto.max_regs), pcount))
+		if int(frame.reg_base) + int(need_regs) > len(eval.reg_stack) ||
+		   int(frame.let_base) + int(cproto.let_slot_count) > len(eval.let_slots) {
+			refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+			return false
+		}
+		for i in 0 ..< pcount {
+			eval.reg_stack[reg_base + i] = call_args[i]
+		}
+		eval.reg_top = frame.reg_base + need_regs
+		eval.let_slot_top = frame.let_base + u32(cproto.let_slot_count)
+		frame.chunk_id = cl.chunk_id
+		frame.proto_id = cl.proto_id
+		frame.ip = cproto.code_start
+		frame.env_off = cl.upval_off
+		frame.env_len = cl.upval_len
+		if cproto.boxed_param_mask != 0 {
+			for i in 0 ..< pcount {
+				if (cproto.boxed_param_mask & (u16(1) << u16(i))) != 0 {
+					if eval.thunk_count >= len(eval.thunks) {
+						refuse(eval, {refusal = .Calls_Full, chunk_id = cl.chunk_id, node = node_idx})
+						return false
+					}
+					tref := Thunk_Ref(eval.thunk_count)
+					eval.thunk_count += 1
+					eval.thunks[tref] = {state = .Forced, site_id = u32(cproto.node_idx), payload = {value = eval.reg_stack[reg_base + i]}}
+					frame.boxed_params[i] = tref
+				}
+			}
+		}
+		return true
+	}
+	return push_bytecode_frame(eval, cl.chunk_id, cl.proto_id, cl.upval_off, cl.upval_len, call_args, u8(a), NO_THUNK, node_idx)
 }
 
 // vm_run is the single flat execution loop of Lex v2. Zero C-stack recursion.
@@ -1627,11 +1696,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 		reg_base := int(frame.reg_base)
 		a := int(inst_a(inst))
 
-		if raw_op <= u32(Opcode.Closure) {
-			if raw_op <= u32(Opcode.Rem) {
-				if raw_op <= u32(Opcode.Get_Let) {
-					#partial switch op {
-					case .Nop:
+		#partial switch op {
+		case .Nop:
 
 					case .Move:
 						b := int(inst_b(inst))
@@ -1695,10 +1761,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 						} else if !vm_push_or_load_thunk(eval, frame, tref, u8(a), node_idx) {
 							return false
 						}
-					}
-				} else {
-					#partial switch op {
-					case .Let_Enter:
+
+		case .Let_Enter:
 			desc_rel := has_extra ? extra : u32(inst_bx(inst))
 			chunk := &eval.chunks[frame.chunk_id]
 			desc := eval.let_descs[int(chunk.let_desc_start) + int(desc_rel)]
@@ -1768,7 +1832,10 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			eval.reg_stack[reg_base + a] = value_int_unit(opp, value_unit(v))
 
 		case .Not:
-			v := unwrap_described(eval, regs_ptr[reg_base + int(inst_b(inst))])
+			v := regs_ptr[reg_base + int(inst_b(inst))]
+			if v.kind == .Described {
+				v = unwrap_described(eval, v)
+			}
 			if v.kind != .Boolean {
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, left_kind = v.kind})
 				return false
@@ -1929,8 +1996,17 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			eval.reg_stack[reg_base + a] = value_int_unit(res, out_u)
 
 		case .Div, .Rem:
-			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
-			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
+			lv := regs_ptr[reg_base + int(inst_b(inst))]
+			rv := regs_ptr[reg_base + int(inst_c(inst))]
+			if lv.kind == .Integer && rv.kind == .Integer && lv.flags == 0 && rv.flags == 0 {
+				li, ri := value_integer(lv), value_integer(rv)
+				if ri != 0 && !(li == min(i64) && ri == -1) {
+					regs_ptr[reg_base + a] = value_int(op == .Div ? li / ri : li % ri)
+					continue
+				}
+			}
+			lv = unwrap_described(eval, lv)
+			rv = unwrap_described(eval, rv)
 			op_kind: lex_parser.Operator = op == .Div ? .Divide : .Remainder
 			if lv.kind != .Integer || rv.kind != .Integer {
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = lv.kind, right_kind = rv.kind})
@@ -1974,12 +2050,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			} else {
 				eval.reg_stack[reg_base + a] = value_int_unit(ri == -1 ? 0 : rem, out_u)
 			}
-					}
-				}
-			} else {
-				if raw_op <= u32(Opcode.Ge) {
-					#partial switch op {
-					case .List_Concat:
+
+		case .List_Concat:
 						lv := unwrap_described(eval, regs_ptr[reg_base + int(inst_b(inst))])
 						rv := unwrap_described(eval, regs_ptr[reg_base + int(inst_c(inst))])
 						res, lok := vm_list_concat(eval, lv, rv, frame.chunk_id, node_idx)
@@ -2019,10 +2091,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 							return false
 						}
 						regs_ptr[reg_base + a] = value_bool(res)
-					}
-				} else {
-					#partial switch op {
-					case .Jmp:
+
+		case .Jmp:
 			if has_extra {
 				frame.ip = extra
 			} else {
@@ -2030,7 +2100,10 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 
 		case .Jmp_If_False:
-			cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
+			cond := regs_ptr[reg_base + a]
+			if cond.kind == .Described {
+				cond = unwrap_described(eval, cond)
+			}
 			if cond.kind != .Boolean {
 				refuse(eval, {refusal = .Condition_Not_Boolean, chunk_id = frame.chunk_id, node = node_idx, left_kind = cond.kind})
 				return false
@@ -2044,7 +2117,10 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 
 		case .Jmp_If_False_Keep:
-			cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
+			cond := regs_ptr[reg_base + a]
+			if cond.kind == .Described {
+				cond = unwrap_described(eval, cond)
+			}
 			if cond.kind != .Boolean {
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = .Logical_And, left_kind = cond.kind})
 				return false
@@ -2058,7 +2134,10 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 
 		case .Jmp_If_True_Keep:
-			cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
+			cond := regs_ptr[reg_base + a]
+			if cond.kind == .Described {
+				cond = unwrap_described(eval, cond)
+			}
 			if cond.kind != .Boolean {
 				refuse(eval, {refusal = .Condition_Not_Boolean, chunk_id = frame.chunk_id, node = node_idx, operator = .Logical_Or, left_kind = cond.kind})
 				return false
@@ -2098,14 +2177,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 			eval.closure_count += 1
 			regs_ptr[reg_base + a] = {kind = .Function, data = u64(cidx)}
-					}
-				}
-			}
-		} else {
-			if raw_op <= u32(Opcode.Match_Eq) {
-				if raw_op <= u32(Opcode.Ret) {
-					#partial switch op {
-					case .Check_Call:
+
+		case .Check_Call:
 			argc := int(inst_b(inst))
 			callee := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if callee.kind != .Function {
@@ -2135,18 +2208,13 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			cproto := &eval.protos[int(cchunk.proto_start) + int(cl.proto_id)]
 			pcount := int(cproto.param_count)
 			raw_args := regs_ptr[reg_base + a + 1 : reg_base + a + 1 + argc]
-			call_args := raw_args
-			prepared: [lex_parser.ARGUMENT_CAPACITY]Value
 			if argc != pcount || (cproto.flags & PROTO_FLAG_HAS_PARAM_ANNOT) != 0 {
-				if !fn_arity_accepts_positional(cproto, argc) {
-					refuse(eval, {refusal = .Function_Arguments, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left = i64(argc), right = i64(cproto.param_count)})
+				if !vm_call_slow(eval, frame, op, cl, cproto, raw_args, a, reg_base, node_idx) {
 					return false
 				}
-				if !vm_prepare_fn_args(eval, cl, cproto, raw_args, nil, prepared[:pcount], frame.chunk_id, node_idx, node_text_in_chunk(eval, frame.chunk_id, node_idx)) {
-					return false
-				}
-				call_args = prepared[:pcount]
+				continue
 			}
+			call_args := raw_args
 			eval.call_count += 1
 			if eval.profile != nil {
 				eval.profile.calls_total += 1
@@ -2213,10 +2281,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 		case .Ret:
 			res := regs_ptr[reg_base + a]
 			vm_return_to_caller(eval, target_depth, res)
-					}
-				} else {
-					#partial switch op {
-					case .Make_Record:
+
+		case .Make_Record:
 			desc_rel := has_extra ? extra : u32(inst_bx(inst))
 			rec_val, rok := vm_instantiate_record(eval, frame, desc_rel, node_idx)
 			if !rok {
@@ -2386,12 +2452,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				return false
 			}
 			regs_ptr[reg_base + a] = value_bool(eq)
-					}
-				}
-			} else {
-				if raw_op <= u32(Opcode.List_End) {
-					#partial switch op {
-					case .Check_Rec_Shape:
+
+		case .Check_Rec_Shape:
 			pat_rel := has_extra ? extra : u32(inst_bx(inst))
 			src_val := eval.reg_stack[reg_base + a]
 			matched, ok := vm_check_rec_shape(eval, frame, src_val, pat_rel, node_idx)
@@ -2477,10 +2539,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			copy(eval.list_items[first:], eval.list_scratch[mark:mark + u32(cnt)])
 			eval.list_item_count += cnt
 			regs_ptr[reg_base + a] = {kind = .List, data = u64(first), meta = u32(cnt)}
-					}
-				} else {
-					#partial switch op {
-					case .Str_Begin:
+
+		case .Str_Begin:
 						if eval.list_mark_count >= len(eval.list_marks) {
 							refuse(eval, {refusal = .Lists_Full, chunk_id = frame.chunk_id, node = node_idx})
 							return false
@@ -2579,9 +2639,6 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 			refuse(eval, {refusal = .Text, text_refusal = tref, chunk_id = frame.chunk_id, node = rn})
 			return false
-					}
-				}
-			}
 		}
 	}
 	return true

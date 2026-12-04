@@ -20,22 +20,22 @@ STAGE_DIR           :: "build/dist_stage"
 
 package_release :: proc(arena: ^memory.Arena) -> bool {
 	if os.path_exists(DIST_DIR) {
-		if !remove_tree(arena, DIST_DIR) {
+		if !remove_tree(DIST_DIR) {
 			write_stderr("lextool: cannot clean build/dist\n")
 			return false
 		}
 	}
 	if os.path_exists(STAGE_DIR) {
-		if !remove_tree(arena, STAGE_DIR) {
+		if !remove_tree(STAGE_DIR) {
 			write_stderr("lextool: cannot clean build/dist_stage\n")
 			return false
 		}
 	}
-	if !make_directory_all(arena, DIST_DIR) || !make_directory_all(arena, STAGE_DIR) {
+	if !make_directory_all(DIST_DIR) || !make_directory_all(STAGE_DIR) {
 		write_stderr("lextool: cannot create packaging directories\n")
 		return false
 	}
-	defer _ = remove_tree(arena, STAGE_DIR)
+	defer _ = remove_tree(STAGE_DIR)
 
 	bin_name := "lex.exe" if os.USE_WINDOWS else "lex"
 	staged_bin, sb_ok := path.join(arena, STAGE_DIR, bin_name)

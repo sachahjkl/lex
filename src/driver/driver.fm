@@ -79,7 +79,7 @@ format_source_string :: proc(arena: ^memory.Arena, source: string) -> (formatted
 	max_bytes := lex_parser.DECLARATION_TEXT_BYTES_MOST * 2
 	for {
 		mark := memory.arena_mark(arena)
-		buf, alloc_ok := memory.arena_allocate_bytes(arena, cap_bytes, 8)
+		buf, alloc_ok := memory.arena_allocate_bytes_uninitialized(arena, cap_bytes, 8)
 		if !alloc_ok {
 			return "", .Buffer_Too_Small
 		}
@@ -111,7 +111,11 @@ eval_source_to_text :: proc(
 		return "", err
 	}
 	builder := strings.builder_make(arena)
-	_ = strings.builder_reserve(&builder, max(len(out) * 2, 256))
+	init_cap := max(len(out) * 2, 256)
+	if init_buf, init_ok := memory.arena_allocate_bytes_uninitialized(arena, init_cap, 1); init_ok {
+		builder.data = raw_data(init_buf)
+		builder.capacity = init_cap
+	}
 	write_err := lex_write_output(arena, &builder, out, form)
 	if len(write_err) != 0 {
 		args := [2]format.Value{format.value(name), format.value(write_err)}
@@ -143,38 +147,66 @@ evaluate_source :: proc(
 	output_bytes := max(LEX_EVAL_OUTPUT_BYTES_FIRST, len(source) * 4)
 	scale := lex_evaluator.declaration_scale_of_text(u64(len(source)))
 
-	// Keep the Declaration_Workspace header and pools in an OS slab that is
-	// released immediately when evaluation finishes, while the canonical output
-	// bytes stay in the caller's arena.
-	ws_slab, ws_slab_ok := os.memory_allocate(size_of(lex_evaluator.Declaration_Workspace) + 64)
-	if !ws_slab_ok {
-		return nil, "cannot allocate evaluator workspace"
-	}
-	defer _ = os.memory_free(ws_slab)
-	workspace := (^lex_evaluator.Declaration_Workspace)(raw_data(ws_slab))
+	// Leave headroom in caller arena for any imported .lex files; otherwise fall
+	// back to an OS slab released immediately when evaluation finishes.
+	IMPORT_ARENA_HEADROOM :: 4 * 1024 * 1024
+	ws_size := size_of(lex_evaluator.Declaration_Workspace)
 
 	for {
-		workspace^ = {}
-		pools := lex_evaluator.declaration_pools_of_scale(scale)
-		pool_bytes := lex_evaluator.declaration_workspace_bytes(pools)
-		pool_slab, pool_ok := os.memory_allocate(pool_bytes + 64)
-		if !pool_ok {
-			args := [1]format.Value{format.value(name)}
-			msg, _ := format.format_arena(arena, "{}: cannot allocate evaluator pools", args[:])
-			return nil, msg
-		}
-		aligned_offset := memory.align_forward(int(uintptr(raw_data(pool_slab))), 64) - int(uintptr(raw_data(pool_slab)))
-		lex_evaluator.declaration_workspace_carve(workspace, pool_slab[aligned_offset:aligned_offset + pool_bytes], pools)
-
 		out_mark := memory.arena_mark(arena)
-		buffer, buf_ok := memory.arena_allocate_bytes(arena, output_bytes, 8)
+		buffer, buf_ok := memory.arena_allocate_bytes_uninitialized(arena, output_bytes, 8)
 		if !buf_ok {
-			_ = os.memory_free(pool_slab)
 			return nil, "cannot allocate canonical output buffer"
 		}
+		buf_start := int(uintptr(raw_data(buffer)) - uintptr(raw_data(arena.buffer)))
+
+		pools := lex_evaluator.declaration_pools_of_scale(scale)
+		pool_bytes := lex_evaluator.declaration_workspace_bytes(pools)
+		use_arena := memory.arena_remaining(arena) >= ws_size + pool_bytes + 128 + IMPORT_ARENA_HEADROOM
+
+		workspace: ^lex_evaluator.Declaration_Workspace
+		pool_slice: []u8
+		ws_os_slab: []u8
+		pool_os_slab: []u8
+
+		if use_arena {
+			ws_mem, ws_ok := memory.arena_allocate_bytes_uninitialized(arena, ws_size, 64)
+			pool_mem, p_ok := memory.arena_allocate_bytes_uninitialized(arena, pool_bytes, 64)
+			if ws_ok && p_ok {
+				workspace = (^lex_evaluator.Declaration_Workspace)(raw_data(ws_mem))
+				pool_slice = pool_mem
+			} else {
+				use_arena = false
+			}
+		}
+		if !use_arena {
+			ws_slab, ws_slab_ok := os.memory_allocate(ws_size + 64)
+			if !ws_slab_ok {
+				memory.arena_reset(arena, out_mark)
+				return nil, "cannot allocate evaluator workspace"
+			}
+			pool_slab, pool_ok := os.memory_allocate(pool_bytes + 64)
+			if !pool_ok {
+				_ = os.memory_free(ws_slab)
+				memory.arena_reset(arena, out_mark)
+				args := [1]format.Value{format.value(name)}
+				msg, _ := format.format_arena(arena, "{}: cannot allocate evaluator pools", args[:])
+				return nil, msg
+			}
+			ws_os_slab = ws_slab
+			pool_os_slab = pool_slab
+			workspace = (^lex_evaluator.Declaration_Workspace)(raw_data(ws_slab))
+			aligned_offset := memory.align_forward(int(uintptr(raw_data(pool_slab))), 64) - int(uintptr(raw_data(pool_slab)))
+			pool_slice = pool_slab[aligned_offset:aligned_offset + pool_bytes]
+		}
+
+		workspace^ = {}
+		lex_evaluator.declaration_workspace_carve(workspace, pool_slice, pools)
+
 		written, fits := lex_evaluator.declaration_evaluate_to_buffer(workspace, source, field_path, cfg, buffer)
 		if !fits {
-			_ = os.memory_free(pool_slab)
+			if len(pool_os_slab) > 0 do _ = os.memory_free(pool_os_slab)
+			if len(ws_os_slab) > 0 do _ = os.memory_free(ws_os_slab)
 			memory.arena_reset(arena, out_mark)
 			if output_bytes >= LEX_EVAL_OUTPUT_BYTES_MOST {
 				args := [2]format.Value{format.value(name), format.value(LEX_EVAL_OUTPUT_BYTES_MOST)}
@@ -186,28 +218,36 @@ evaluate_source :: proc(
 		}
 		header, val_refusal := declaration_eval.output_validate(buffer[:written])
 		if val_refusal != .None {
-			_ = os.memory_free(pool_slab)
+			if len(pool_os_slab) > 0 do _ = os.memory_free(pool_os_slab)
+			if len(ws_os_slab) > 0 do _ = os.memory_free(ws_os_slab)
 			memory.arena_reset(arena, out_mark)
 			return nil, output_refusal_message(arena, name, val_refusal)
 		}
 		switch header.status {
 		case .Ok:
-			_ = os.memory_free(pool_slab)
+			if len(pool_os_slab) > 0 do _ = os.memory_free(pool_os_slab)
+			if len(ws_os_slab) > 0 do _ = os.memory_free(ws_os_slab)
+			// Reclaim workspace, pools, imports, and unused output tail while keeping buffer[:written].
+			memory.arena_reset(arena, memory.Arena_Mark{used = buf_start + written})
 			return buffer[:written], ""
 		case .Refused:
 			next_scale, can_grow := lex_evaluator.declaration_scale_after(workspace, scale)
-			_ = os.memory_free(pool_slab)
+			if len(pool_os_slab) > 0 do _ = os.memory_free(pool_os_slab)
+			if len(ws_os_slab) > 0 do _ = os.memory_free(ws_os_slab)
 			if header.failure_kind == .Pool_Exhausted && can_grow {
 				memory.arena_reset(arena, out_mark)
 				scale = next_scale
 				continue
 			}
+			memory.arena_reset(arena, memory.Arena_Mark{used = buf_start + written})
 			reader := declaration_eval.Output_Reader{bytes = buffer[:written], offset = declaration_eval.OUTPUT_HEADER_BYTES}
 			detail, _ := declaration_eval.output_read_string(&reader)
 			sentence := refusal_sentence(arena, name, header, detail)
 			return nil, sentence
 		}
-		_ = os.memory_free(pool_slab)
+		if len(pool_os_slab) > 0 do _ = os.memory_free(pool_os_slab)
+		if len(ws_os_slab) > 0 do _ = os.memory_free(ws_os_slab)
+		memory.arena_reset(arena, out_mark)
 		return nil, "unknown evaluation status"
 	}
 	return nil, "evaluation stopped unexpectedly"
@@ -817,11 +857,24 @@ json_string_write :: proc "contextless" (builder: ^strings.String_Builder, text:
 	_ = strings.builder_append_byte(builder, '"')
 	bytes := transmute([]u8)text
 	index := 0
+	span_start := 0
 	for index < len(bytes) {
 		b := bytes[index]
+		if b >= 0x20 && b < 0x7F && b != '"' && b != '\\' && b != '<' && b != '>' && b != '&' {
+			index += 1
+			continue
+		}
+		if b >= 0x80 && !(b == 0xE2 && index + 2 < len(bytes) && bytes[index + 1] == 0x80 && (bytes[index + 2] == 0xA8 || bytes[index + 2] == 0xA9)) {
+			index += 1
+			continue
+		}
+		if index > span_start {
+			_ = strings.builder_append_bytes(builder, bytes[span_start:index])
+		}
 		if b == 0xE2 && index + 2 < len(bytes) && bytes[index + 1] == 0x80 && (bytes[index + 2] == 0xA8 || bytes[index + 2] == 0xA9) {
 			_ = strings.builder_append_string(builder, "\\u2028" if bytes[index + 2] == 0xA8 else "\\u2029")
 			index += 3
+			span_start = index
 			continue
 		}
 		switch b {
@@ -842,15 +895,15 @@ json_string_write :: proc "contextless" (builder: ^strings.String_Builder, text:
 		case '&':
 			_ = strings.builder_append_string(builder, "\\u0026")
 		case:
-			if b < 0x20 || b == 0x7F {
-				_ = strings.builder_append_string(builder, "\\u00")
-				_ = strings.builder_append_byte(builder, hex[b >> 4])
-				_ = strings.builder_append_byte(builder, hex[b & 0x0F])
-			} else {
-				_ = strings.builder_append_byte(builder, b)
-			}
+			_ = strings.builder_append_string(builder, "\\u00")
+			_ = strings.builder_append_byte(builder, hex[b >> 4])
+			_ = strings.builder_append_byte(builder, hex[b & 0x0F])
 		}
 		index += 1
+		span_start = index
+	}
+	if index > span_start {
+		_ = strings.builder_append_bytes(builder, bytes[span_start:index])
 	}
 	_ = strings.builder_append_byte(builder, '"')
 }
@@ -863,7 +916,15 @@ write_text :: proc "contextless" (builder: ^strings.String_Builder, text: string
 		HEX :: "0123456789abcdef"
 		hex := HEX
 		_ = strings.builder_append_byte(builder, '"')
-		for ch in transmute([]u8)text {
+		bytes := transmute([]u8)text
+		span_start := 0
+		for ch, index in bytes {
+			if ch >= 0x20 && ch != '"' && ch != '\\' && ch != '$' {
+				continue
+			}
+			if index > span_start {
+				_ = strings.builder_append_bytes(builder, bytes[span_start:index])
+			}
 			switch {
 			case ch == '"':
 				_ = strings.builder_append_string(builder, "\\\"")
@@ -871,14 +932,16 @@ write_text :: proc "contextless" (builder: ^strings.String_Builder, text: string
 				_ = strings.builder_append_string(builder, "\\\\")
 			case ch == '$':
 				_ = strings.builder_append_string(builder, "\\$")
-			case ch < 0x20:
+			case:
 				_ = strings.builder_append_string(builder, "\\u{")
 				_ = strings.builder_append_byte(builder, hex[ch >> 4])
 				_ = strings.builder_append_byte(builder, hex[ch & 0x0F])
 				_ = strings.builder_append_byte(builder, '}')
-			case:
-				_ = strings.builder_append_byte(builder, ch)
 			}
+			span_start = index + 1
+		}
+		if len(bytes) > span_start {
+			_ = strings.builder_append_bytes(builder, bytes[span_start:])
 		}
 		_ = strings.builder_append_byte(builder, '"')
 	}

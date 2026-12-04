@@ -307,21 +307,6 @@ pins_writers_refuse_each_fault :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, written == 0 && problem.refusal == .Buffer_Too_Small)
 }
 
-pin_equal :: proc(a: ^pins.Pin, b: ^pins.Pin) -> bool {
-	if pins.pin_name(a) != pins.pin_name(b) do return false
-	if pins.pin_address(a) != pins.pin_address(b) do return false
-	if pins.pin_commit(a) != pins.pin_commit(b) do return false
-	if pins.pin_branch(a) != pins.pin_branch(b) do return false
-	if pins.pin_version(a) != pins.pin_version(b) do return false
-	if pins.pin_nix_archive_hash(a) != pins.pin_nix_archive_hash(b) do return false
-	if a.tree != b.tree do return false
-	sa, has_a := a.signature.?
-	sb, has_b := b.signature.?
-	if has_a != has_b do return false
-	if has_a && sa != sb do return false
-	return true
-}
-
 pins_write_and_read_again :: proc(t: ^testing.T) {
 	output: [4096]u8
 	written, problem := pins.pins_write_text(nil, output[:])
@@ -354,7 +339,7 @@ pins_write_and_read_again :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem.refusal, pins.Pins_Refusal.None)
 	count, problem = pins.pins_read(output[:written], read_back[:])
 	testing.expect(t, problem.refusal == .None && count == 2)
-	testing.expect(t, pin_equal(&read_back[0], &host) && pin_equal(&read_back[1], &modus))
+	testing.expect(t, read_back[0] == host && read_back[1] == modus)
 }
 
 pins_at_their_bounds_fit_the_computed_sizes :: proc(t: ^testing.T, arena: ^memory.Arena) {

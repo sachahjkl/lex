@@ -324,20 +324,33 @@ lint_one_file :: proc(arena: ^memory.Arena, file_path: string, err_style: Output
 	source := transmute(string)raw
 	node_cap := max(len(source) + 64, lex_tools.LINT_INLINE_NODE_CAPACITY)
 	int_cap := max(len(source) / 4 + 32, lex_tools.LINT_INLINE_INT_CONST_CAPACITY)
-	nodes_bytes := node_cap * size_of(lex_parser.Ast_Node)
-	extra_bytes := node_cap * size_of(lex_parser.Node_Index)
-	ints_bytes := int_cap * size_of(i64)
-	lint_slab, slab_ok := os.memory_allocate(nodes_bytes + extra_bytes * 2 + ints_bytes)
-	if !slab_ok {
-		write_err("lex: cannot allocate lint workspace\n")
-		return false
+
+	lint_mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, lint_mark)
+
+	nodes, ok_n := memory.arena_allocate_slice_uninitialized(arena, lex_parser.Ast_Node, node_cap)
+	extra, ok_e := memory.arena_allocate_slice_uninitialized(arena, lex_parser.Node_Index, node_cap)
+	scratch, ok_s := memory.arena_allocate_slice_uninitialized(arena, lex_parser.Node_Index, node_cap)
+	ints, ok_i := memory.arena_allocate_slice_uninitialized(arena, i64, int_cap)
+	lint_slab: []u8
+	defer if len(lint_slab) > 0 do _ = os.memory_free(lint_slab)
+	if !(ok_n && ok_e && ok_s && ok_i) {
+		memory.arena_reset(arena, lint_mark)
+		nodes_bytes := node_cap * size_of(lex_parser.Ast_Node)
+		extra_bytes := node_cap * size_of(lex_parser.Node_Index)
+		ints_bytes := int_cap * size_of(i64)
+		slab, slab_ok := os.memory_allocate(nodes_bytes + extra_bytes * 2 + ints_bytes)
+		if !slab_ok {
+			write_err("lex: cannot allocate lint workspace\n")
+			return false
+		}
+		lint_slab = slab
+		base := raw_data(lint_slab)
+		nodes = ([^]lex_parser.Ast_Node)(base)[:node_cap]
+		extra = ([^]lex_parser.Node_Index)(&lint_slab[nodes_bytes])[:node_cap]
+		scratch = ([^]lex_parser.Node_Index)(&lint_slab[nodes_bytes + extra_bytes])[:node_cap]
+		ints = ([^]i64)(&lint_slab[nodes_bytes + extra_bytes * 2])[:int_cap]
 	}
-	defer _ = os.memory_free(lint_slab)
-	base := raw_data(lint_slab)
-	nodes := ([^]lex_parser.Ast_Node)(base)[:node_cap]
-	extra := ([^]lex_parser.Node_Index)(&lint_slab[nodes_bytes])[:node_cap]
-	scratch := ([^]lex_parser.Node_Index)(&lint_slab[nodes_bytes + extra_bytes])[:node_cap]
-	ints := ([^]i64)(&lint_slab[nodes_bytes + extra_bytes * 2])[:int_cap]
 
 	storage := lex_parser.Tree_Storage{
 		nodes            = nodes,

@@ -89,7 +89,7 @@ Page_Anchor_Set :: struct {
 
 site :: proc(arena: ^memory.Arena) -> bool {
 	if os.path_exists(SITE_OUTPUT) {
-		if !remove_tree(arena, SITE_OUTPUT) {
+		if !remove_tree(SITE_OUTPUT) {
 			write_stderr("lextool: cannot clean build/site\n")
 			return false
 		}
@@ -222,7 +222,7 @@ site :: proc(arena: ^memory.Arena) -> bool {
 		rendered := site_render_framed_page(arena, spec, nav_sections[:])
 		out_path, op_ok := path.join(arena, SITE_OUTPUT, spec.path)
 		if !op_ok do return false
-		if !make_directory_all(arena, path.parent(out_path)) {
+		if !make_directory_all(path.parent(out_path)) {
 			write_stderr("lextool: cannot create page directory\n")
 			return false
 		}
@@ -1037,7 +1037,7 @@ site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sect
 }
 
 site_copy_assets :: proc(arena: ^memory.Arena, from: string, to: string) -> bool {
-	if !make_directory_all(arena, to) {
+	if !make_directory_all(to) {
 		args := [1]format.Value{format.value(to)}
 		write_stderr_fmt(arena, "lextool: cannot create folder {}\n", args[:])
 		return false
