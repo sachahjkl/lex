@@ -13,8 +13,9 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     formula = {
-      url = "github:sachahjkl/formula";
+      url = "github:sachahjkl/formula/v0.4.1";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.git-hooks.follows = "git-hooks";
     };
   };
 
@@ -26,7 +27,7 @@
   }: let
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
-    formulaPkg = formula.packages.${system}.formula;
+    formulaPkg = formula.packages.${system}.default;
 
     preCommitCheck = git-hooks.lib.${system}.run {
       package = pkgs.prek;

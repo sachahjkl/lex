@@ -42,7 +42,7 @@ jobs:
           & "$formulaDir\formula.exe" --version
       - name: Build lextool on Windows x64
         shell: pwsh
-        run: formula --define TARGET_OS=Windows --collection lex=src --out build build tools/lextool/build.fm
+        run: formula --target windows --collection lex=src --out build build tools/lextool/build.fm
       - name: Run tests on Windows x64
         shell: pwsh
         run: .\build\lextool.exe test

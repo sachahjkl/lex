@@ -42,7 +42,7 @@ build_cli :: proc(arena: ^memory.Arena, release: bool, target_windows: bool) -> 
 
 	extra := [2]string{"--out", "build"}
 	if target_windows {
-		args := [6]string{"--define", "TARGET_OS=Windows", "--out", "build", "build", "build.fm"}
+		args := [6]string{"--target", "windows", "--out", "build", "build", "build.fm"}
 		return commands.run_formula(arena, release, args[:])
 	}
 	_ = extra

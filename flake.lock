@@ -16,39 +16,26 @@
         "type": "github"
       }
     },
-    "flake-compat_2": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1767039857,
-        "narHash": "sha256-vNpUSpF5Nuw8xvDLj2KCwwksIbjua2LZCqhV1LNRDns=",
-        "owner": "NixOS",
-        "repo": "flake-compat",
-        "rev": "5edf11c44bc78a0d334f6334cdaf7d60d732daab",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "repo": "flake-compat",
-        "type": "github"
-      }
-    },
     "formula": {
       "inputs": {
-        "git-hooks": "git-hooks",
+        "git-hooks": [
+          "git-hooks"
+        ],
         "nixpkgs": [
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796345344,
-        "narHash": "sha256-wpPc/c1Hu1ODmpdgPzk2xE++fvfSmJOJT9h3G6Vm+lo=",
+        "lastModified": 1796365733,
+        "narHash": "sha256-AEGS8VBs5rsxs99nvBids1g1+dc72pUFjOWjzWN00v4=",
         "owner": "sachahjkl",
         "repo": "formula",
-        "rev": "4c63a86685e577ea4ce6859b1a2251cf43bedd83",
+        "rev": "623a50f02aa38092dbc7a3ee3e7a1031163f6e90",
         "type": "github"
       },
       "original": {
         "owner": "sachahjkl",
+        "ref": "v0.4.1",
         "repo": "formula",
         "type": "github"
       }
@@ -56,27 +43,6 @@
     "git-hooks": {
       "inputs": {
         "flake-compat": "flake-compat",
-        "nixpkgs": [
-          "formula",
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1795742716,
-        "narHash": "sha256-ddfB/7u6gJk6VjxNOZit/MZssPhnFzC8BI5lfp6TuIk=",
-        "rev": "26f3f17f0d64137a569aa30ad953a59ab6662be2",
-        "revCount": 1273,
-        "type": "tarball",
-        "url": "https://api.flakehub.com/f/pinned/cachix/git-hooks.nix/0.1.1273%2Brev-26f3f17f0d64137a569aa30ad953a59ab6662be2/01a21b81-b57b-7d31-80a1-663db95c747e/source.tar.gz"
-      },
-      "original": {
-        "type": "tarball",
-        "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1"
-      }
-    },
-    "git-hooks_2": {
-      "inputs": {
-        "flake-compat": "flake-compat_2",
         "nixpkgs": [
           "nixpkgs"
         ]
@@ -111,7 +77,7 @@
     "root": {
       "inputs": {
         "formula": "formula",
-        "git-hooks": "git-hooks_2",
+        "git-hooks": "git-hooks",
         "nixpkgs": "nixpkgs"
       }
     }

@@ -1,7 +1,7 @@
 // Builds the standalone `lex` CLI binary into the output folder (`--out build`):
 // emits a static Linux x86-64 ELF64 binary (`lex`) by default, or a native
 // Windows x86-64 PE32+ executable (`lex.exe`) when invoked with
-// `--define TARGET_OS=Windows`.
+// `--target windows`.
 module build
 
 #collection lex "src"

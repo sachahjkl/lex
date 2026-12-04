@@ -1,7 +1,7 @@
 // Builds the pure-Formula project tool `lextool` into the output folder
 // (`--out build`): emits a static Linux x86-64 ELF64 binary (`lextool`) by
 // default, or a native Windows x86-64 PE32+ executable (`lextool.exe`) when
-// invoked with `--define TARGET_OS=Windows`.
+// invoked with `--target windows`.
 module build
 
 import "base:compiler"
