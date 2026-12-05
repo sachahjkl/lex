@@ -109,14 +109,14 @@ site :: proc(arena: ^memory.Arena) -> bool {
 		return false
 	}
 
-	// 2. Read and syntax-highlight all pages.
-	home_src, ok0 := site_read_source_page(arena, "site/index.html", false)
-	lang_src, ok1 := site_read_source_page(arena, "site/language/index.html", true)
-	std_src, ok2 := site_read_source_page(arena, "site/stdlib/index.html", true)
-	decl_src, ok3 := site_read_source_page(arena, "site/declarations/index.html", true)
-	tools_src, ok4 := site_read_source_page(arena, "site/tools/index.html", true)
-	cli_src, ok5 := site_read_source_page(arena, "site/cli/index.html", true)
-	sources_src, ok6 := site_read_source_page(arena, "site/sources.html", true)
+	// 2. Read, cross-link prose, and syntax-highlight all pages.
+	home_src, ok0 := site_read_source_page(arena, "site/index.html", "index.html", false)
+	lang_src, ok1 := site_read_source_page(arena, "site/language/index.html", "language/index.html", true)
+	std_src, ok2 := site_read_source_page(arena, "site/stdlib/index.html", "stdlib/index.html", true)
+	decl_src, ok3 := site_read_source_page(arena, "site/declarations/index.html", "declarations/index.html", true)
+	tools_src, ok4 := site_read_source_page(arena, "site/tools/index.html", "tools/index.html", true)
+	cli_src, ok5 := site_read_source_page(arena, "site/cli/index.html", "cli/index.html", true)
+	sources_src, ok6 := site_read_source_page(arena, "site/sources.html", "sources.html", true)
 	if !ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 do return false
 
 	nav_sections := [6]Site_Nav_Section{
@@ -270,32 +270,32 @@ site :: proc(arena: ^memory.Arena) -> bool {
 		}
 	}
 	builtins := [26]Builtin_Doc{
-		{"map", "map(list, fn)", "Apply function to each list element.", "list-functions"},
-		{"filter", "filter(list, pred)", "Keep list elements matching predicate.", "list-functions"},
-		{"fold", "fold(list, init, fn)", "Iterative left fold in O(1) stack space.", "list-functions"},
-		{"zip", "zip(left, right)", "Pair elements into { first, second } records.", "list-functions"},
-		{"len", "len(list_or_text)", "Count list items or UTF-8 Unicode code points.", "list-functions"},
-		{"at", "at(list, index)", "Bounds-checked 0-based list element lookup.", "list-functions"},
-		{"slice", "slice(list, start, end)", "Bounds-checked sub-list [start, end).", "list-functions"},
-		{"any", "any(list, pred)", "Short-circuiting existential predicate check.", "list-functions"},
-		{"all", "all(list, pred)", "Short-circuiting universal predicate check.", "list-functions"},
-		{"flat_map", "flat_map(list, fn)", "Map each element to a list and flatten.", "list-functions"},
-		{"unique", "unique(list)", "Deduplicate scalar items preserving order.", "list-functions"},
-		{"sort_by", "sort_by(list, key_fn)", "Stable ascending merge sort by key.", "list-functions"},
-		{"fields", "fields(rec)", "Return canonical sorted field names without forcing values.", "record-functions"},
-		{"values", "values(rec)", "Force and return field values in key order.", "record-functions"},
-		{"has", "has(rec, name)", "Check field presence without forcing values.", "record-functions"},
-		{"extend", "extend(a, b)", "Lazily add and override fields onto a record.", "record-functions"},
-		{"merge_deep", "merge_deep(a, b)", "Recursively merge nested records lazily.", "record-functions"},
-		{"from_entries", "from_entries(list)", "Build a canonical record from { name, value } entries.", "record-functions"},
-		{"split", "split(text, sep)", "Split text by non-empty separator.", "text-functions"},
-		{"join_text", "join_text(list, sep)", "Join a list of texts with separator.", "text-functions"},
-		{"starts_with", "starts_with(text, prefix)", "Test text prefix.", "text-functions"},
-		{"ends_with", "ends_with(text, suffix)", "Test text suffix.", "text-functions"},
-		{"contains", "contains(text, needle)", "Test substring membership.", "text-functions"},
-		{"replace_text", "replace_text(text, old, new)", "Replace non-overlapping occurrences.", "text-functions"},
-		{"assert", "assert(cond, msg, value)", "Refuse with Assertion_Failed when cond is false.", "assertions-and-tracing"},
-		{"trace", "trace(msg, value)", "Record a bounded trace message without ambient I/O.", "assertions-and-tracing"},
+		{"map", "map(list, fn)", "Apply function to each list element.", "fn-map"},
+		{"filter", "filter(list, pred)", "Keep list elements matching predicate.", "fn-filter"},
+		{"fold", "fold(list, init, fn)", "Iterative left fold in O(1) stack space.", "fn-fold"},
+		{"zip", "zip(left, right)", "Pair elements into { first, second } records.", "fn-zip"},
+		{"len", "len(list_or_text)", "Count list items or UTF-8 Unicode code points.", "fn-len"},
+		{"at", "at(list, index)", "Bounds-checked 0-based list element lookup.", "fn-at"},
+		{"slice", "slice(list, start, end)", "Bounds-checked sub-list [start, end).", "fn-slice"},
+		{"any", "any(list, pred)", "Short-circuiting existential predicate check.", "fn-any"},
+		{"all", "all(list, pred)", "Short-circuiting universal predicate check.", "fn-all"},
+		{"flat_map", "flat_map(list, fn)", "Map each element to a list and flatten.", "fn-flat_map"},
+		{"unique", "unique(list)", "Deduplicate scalar items preserving order.", "fn-unique"},
+		{"sort_by", "sort_by(list, key_fn)", "Stable ascending merge sort by key.", "fn-sort_by"},
+		{"fields", "fields(rec)", "Return canonical sorted field names without forcing values.", "fn-fields"},
+		{"values", "values(rec)", "Force and return field values in key order.", "fn-values"},
+		{"has", "has(rec, name)", "Check field presence without forcing values.", "fn-has"},
+		{"extend", "extend(a, b)", "Lazily add and override fields onto a record.", "fn-extend"},
+		{"merge_deep", "merge_deep(a, b)", "Recursively merge nested records lazily.", "fn-merge_deep"},
+		{"from_entries", "from_entries(list)", "Build a canonical record from { name, value } entries.", "fn-from_entries"},
+		{"split", "split(text, sep)", "Split text by non-empty separator.", "fn-split"},
+		{"join_text", "join_text(list, sep)", "Join a list of texts with separator.", "fn-join_text"},
+		{"starts_with", "starts_with(text, prefix)", "Test text prefix.", "fn-starts_with"},
+		{"ends_with", "ends_with(text, suffix)", "Test text suffix.", "fn-ends_with"},
+		{"contains", "contains(text, needle)", "Test substring membership.", "fn-contains"},
+		{"replace_text", "replace_text(text, old, new)", "Replace non-overlapping occurrences.", "fn-replace_text"},
+		{"assert", "assert(cond, msg, value)", "Refuse with Assertion_Failed when cond is false.", "fn-assert"},
+		{"trace", "trace(msg, value)", "Record a bounded trace message without ambient I/O.", "fn-trace"},
 	}
 	for bi in builtins {
 		p_args := [1]format.Value{format.value(bi.anchor)}
@@ -477,7 +477,102 @@ lex_is_builtin :: proc "contextless" (w: string) -> bool {
 	return false
 }
 
-lex_highlight_source :: proc(arena: ^memory.Arena, source: string) -> string {
+lex_stdlib_anchor :: proc "contextless" (w: string) -> string {
+	switch w {
+	case "map":          return "fn-map"
+	case "filter":       return "fn-filter"
+	case "fold":         return "fn-fold"
+	case "zip":          return "fn-zip"
+	case "len":          return "fn-len"
+	case "at":           return "fn-at"
+	case "slice":        return "fn-slice"
+	case "any":          return "fn-any"
+	case "all":          return "fn-all"
+	case "flat_map":     return "fn-flat_map"
+	case "unique":       return "fn-unique"
+	case "sort_by":      return "fn-sort_by"
+	case "fields":       return "fn-fields"
+	case "values":       return "fn-values"
+	case "has":          return "fn-has"
+	case "extend":       return "fn-extend"
+	case "merge_deep":   return "fn-merge_deep"
+	case "from_entries": return "fn-from_entries"
+	case "split":        return "fn-split"
+	case "join_text":    return "fn-join_text"
+	case "starts_with":  return "fn-starts_with"
+	case "ends_with":    return "fn-ends_with"
+	case "contains":     return "fn-contains"
+	case "replace_text": return "fn-replace_text"
+	case "assert":       return "fn-assert"
+	case "trace":        return "fn-trace"
+	}
+	return ""
+}
+
+lex_decl_anchor :: proc "contextless" (w: string) -> string {
+	switch w {
+	case "lexicon":        return "decl-lexicon"
+	case "plan":           return "decl-plan"
+	case "described":      return "decl-described"
+	case "module":         return "decl-module"
+	case "here":           return "decl-here"
+	case "import":         return "decl-import"
+	case "declaration":    return "decl-declaration"
+	case "recipe":         return "decl-recipe"
+	case "store":          return "decl-store"
+	case "github", "git", "archive", "github_release":
+		return "decl-inputs"
+	}
+	return ""
+}
+
+lex_kind_anchor :: proc "contextless" (w: string) -> string {
+	switch w {
+	case "Integer":  return "kind-integer"
+	case "Boolean":  return "kind-boolean"
+	case "Text":     return "kind-text"
+	case "Hash":     return "kind-hash"
+	case "Member":   return "kind-member"
+	case "Flag_Set": return "kind-flag-set"
+	case "Record":   return "kind-record"
+	case "List":     return "kind-list"
+	case "Function": return "kind-function"
+	}
+	return ""
+}
+
+lex_relative_href :: proc(arena: ^memory.Arena, from_page: string, target_page: string, anchor: string) -> string {
+	if from_page == target_page && len(anchor) > 0 {
+		args := [1]format.Value{format.value(anchor)}
+		res, _ := format.format_arena(arena, "#{}", args[:])
+		return res
+	}
+	if len(anchor) > 0 {
+		t_args := [2]format.Value{format.value(target_page), format.value(anchor)}
+		joined, _ := format.format_arena(arena, "{}#{}", t_args[:])
+		return site_href(arena, from_page, joined)
+	}
+	return site_href(arena, from_page, target_page)
+}
+
+lex_token_href :: proc(arena: ^memory.Arena, from_page: string, raw: string, is_unit_tok: bool) -> string {
+	if len(from_page) == 0 do return ""
+	if is_unit_tok {
+		return lex_relative_href(arena, from_page, "stdlib/index.html", "physical-units")
+	}
+	if a := lex_stdlib_anchor(raw); len(a) > 0 {
+		return lex_relative_href(arena, from_page, "stdlib/index.html", a)
+	}
+	if a := lex_decl_anchor(raw); len(a) > 0 {
+		return lex_relative_href(arena, from_page, "declarations/index.html", a)
+	}
+	if a := lex_kind_anchor(raw); len(a) > 0 {
+		return lex_relative_href(arena, from_page, "language/index.html", a)
+	}
+	return ""
+}
+
+lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: string = "") -> string {
 	b := strings.builder_make(arena)
 	seen_hints := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
 	pos := 0
@@ -525,6 +620,7 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string) -> string {
 		}
 		raw := source[tok.start:tok_end]
 		cls := ""
+		is_unit_tok := false
 		switch tok.kind {
 		case .Number, .Text, .Hash:
 			cls = "tok-lit"
@@ -541,9 +637,10 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string) -> string {
 				cls = "tok-kw"
 			} else if prev_was_number && lex_is_unit(raw) {
 				cls = "tok-ty"
+				is_unit_tok = true
 			} else if lex_is_builtin(raw) {
 				cls = "tok-fn"
-			} else if raw == "Integer" || raw == "Boolean" || raw == "Text" || raw == "List" || raw == "Record" || raw == "Enum" || raw == "Tree_Ref" {
+			} else if raw == "Integer" || raw == "Boolean" || raw == "Text" || raw == "Hash" || raw == "Member" || raw == "Flag_Set" || raw == "List" || raw == "Record" || raw == "Function" || raw == "Enum" || raw == "Tree_Ref" {
 				cls = "tok-ty"
 			}
 		case .None, .Text_Unfinished, .Unknown:
@@ -559,7 +656,25 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string) -> string {
 				}
 			}
 		}
-		if len(cls) != 0 && len(hint) != 0 {
+		href := ""
+		if tok.kind == .Name && len(cls) != 0 && cls != "tok-kw" {
+			href = lex_token_href(arena, from_page, raw, is_unit_tok)
+		}
+		if len(href) != 0 {
+			_ = strings.builder_append_string(&b, "<a class=\"tok-link ")
+			_ = strings.builder_append_string(&b, cls)
+			_ = strings.builder_append_string(&b, "\" href=\"")
+			_ = strings.builder_append_string(&b, html_escape(arena, href))
+			_ = strings.builder_append_byte(&b, '"')
+			if len(hint) != 0 {
+				_ = strings.builder_append_string(&b, " data-hint=\"")
+				_ = strings.builder_append_string(&b, html_escape(arena, hint))
+				_ = strings.builder_append_byte(&b, '"')
+			}
+			_ = strings.builder_append_byte(&b, '>')
+			_ = strings.builder_append_string(&b, html_escape(arena, raw))
+			_ = strings.builder_append_string(&b, "</a>")
+		} else if len(cls) != 0 && len(hint) != 0 {
 			_ = strings.builder_append_string(&b, "<span class=\"")
 			_ = strings.builder_append_string(&b, cls)
 			_ = strings.builder_append_string(&b, "\" data-hint=\"")
@@ -582,6 +697,123 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string) -> string {
 	return strings.builder_to_string(&b)
 }
 
+lex_prose_code_target :: proc "contextless" (code: string, from_page: string, cur_row_id: string) -> (target_page: string, anchor: string) {
+	// Value kinds (`Integer`, `Boolean`, `Text`, etc.).
+	if a := lex_kind_anchor(code); len(a) > 0 {
+		if from_page == "language/index.html" && cur_row_id == a do return "", ""
+		return "language/index.html", a
+	}
+	// Stdlib built-ins (exact name or `name(...)`).
+	head := code
+	if lp := strings.index_byte(code, '('); lp > 0 {
+		head = code[:lp]
+	} else if sp := strings.index_byte(code, ' '); sp > 0 {
+		head = code[:sp]
+	}
+	if a := lex_stdlib_anchor(head); len(a) > 0 && (head == code || strings.has_suffix(code, ")")) {
+		if from_page == "stdlib/index.html" && cur_row_id == a do return "", ""
+		return "stdlib/index.html", a
+	}
+	// Declaration primitives.
+	if a := lex_decl_anchor(head); len(a) > 0 && (head == code || strings.has_suffix(code, ")") || strings.has_suffix(code, "}")) {
+		if from_page == "declarations/index.html" && cur_row_id == a do return "", ""
+		return "declarations/index.html", a
+	}
+	// Physical units (link from non-stdlib pages).
+	if from_page != "stdlib/index.html" && lex_is_unit(code) {
+		return "stdlib/index.html", "physical-units"
+	}
+	// Named cross-page references.
+	switch code {
+	case "pins.lex":
+		if from_page != "declarations/index.html" do return "declarations/index.html", "canonical-pins-pins-lex"
+	case "lex fmt", "lex fmt --check":
+		if from_page != "tools/index.html" do return "tools/index.html", "canonical-formatting-lex-fmt"
+	case "lex lint":
+		if from_page != "tools/index.html" do return "tools/index.html", "static-linting-lex-lint"
+	case "lex eval", "lex eval --json":
+		if from_page != "cli/index.html" do return "cli/index.html", "command-line-reference"
+	case "Unit_Mismatch", "Assertion_Failed", "Effect_Refused", "Hash_Not_Valid",
+	     "Set_Member_Twice", "No_Matching_Arm", "Cycle_Detected", "Division_By_Zero", "Overflow":
+		if from_page != "language/index.html" do return "language/index.html", "resource-bounds-and-refusals"
+	}
+	return "", ""
+}
+
+// Autolinks inline `<code>...</code>` references in doc prose while skipping
+// `<pre>`, existing `<a>` elements, headings, and self-defining table rows.
+site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: string) -> string {
+	b := strings.builder_make(arena)
+	pre_depth := 0
+	a_depth := 0
+	heading_depth := 0
+	cur_row_id := ""
+	at := 0
+	for at < len(html) {
+		lt_rel := strings.index_byte(html[at:], '<')
+		if lt_rel < 0 {
+			_ = strings.builder_append_string(&b, html[at:])
+			break
+		}
+		if lt_rel > 0 {
+			_ = strings.builder_append_string(&b, html[at:at + lt_rel])
+			at += lt_rel
+		}
+		gt_rel := strings.index_byte(html[at:], '>')
+		if gt_rel < 0 {
+			_ = strings.builder_append_string(&b, html[at:])
+			break
+		}
+		tag := html[at:at + gt_rel + 1]
+
+		if strings.has_prefix(tag, "<pre") && (len(tag) == 5 || tag[4] == ' ' || tag[4] == '>') {
+			pre_depth += 1
+		} else if strings.has_prefix(tag, "</pre>") {
+			if pre_depth > 0 do pre_depth -= 1
+		} else if strings.has_prefix(tag, "<a ") || tag == "<a>" {
+			a_depth += 1
+		} else if tag == "</a>" {
+			if a_depth > 0 do a_depth -= 1
+		} else if len(tag) >= 4 && tag[0] == '<' && tag[1] == 'h' && tag[2] >= '1' && tag[2] <= '4' && (tag[3] == ' ' || tag[3] == '>') {
+			heading_depth += 1
+		} else if len(tag) == 5 && tag[0] == '<' && tag[1] == '/' && tag[2] == 'h' && tag[3] >= '1' && tag[3] <= '4' && tag[4] == '>' {
+			if heading_depth > 0 do heading_depth -= 1
+		} else if strings.has_prefix(tag, "<tr ") || strings.has_prefix(tag, "<li ") {
+			if id_val, has_id := extract_attr_local(arena, tag, "id"); has_id {
+				cur_row_id = id_val
+			}
+		} else if tag == "</tr>" || tag == "</li>" {
+			cur_row_id = ""
+		}
+
+		if tag == "<code>" && pre_depth == 0 && a_depth == 0 && heading_depth == 0 {
+			inner_start := at + len(tag)
+			close_rel := strings.index_string(html[inner_start:], "</code>")
+			if close_rel >= 0 {
+				inner_raw := html[inner_start:inner_start + close_rel]
+				if !strings.contains(inner_raw, "<") {
+					plain := html_unescape(arena, inner_raw)
+					target_page, anchor := lex_prose_code_target(plain, from_page, cur_row_id)
+					if len(target_page) > 0 {
+						href := lex_relative_href(arena, from_page, target_page, anchor)
+						_ = strings.builder_append_string(&b, "<a class=\"doc-ref-link\" href=\"")
+						_ = strings.builder_append_string(&b, html_escape(arena, href))
+						_ = strings.builder_append_string(&b, "\"><code>")
+						_ = strings.builder_append_string(&b, inner_raw)
+						_ = strings.builder_append_string(&b, "</code></a>")
+						at = inner_start + close_rel + len("</code>")
+						continue
+					}
+				}
+			}
+		}
+
+		_ = strings.builder_append_string(&b, tag)
+		at += gt_rel + 1
+	}
+	return strings.builder_to_string(&b)
+}
+
 @(private = "file")
 extract_attr_local :: proc(arena: ^memory.Arena, tag_attrs: string, attr_name: string) -> (val: string, found: bool) {
 	needle_args := [1]format.Value{format.value(attr_name)}
@@ -595,7 +827,7 @@ extract_attr_local :: proc(arena: ^memory.Arena, tag_attrs: string, attr_name: s
 	return html_unescape(arena, tag_attrs[s:s + e]), true
 }
 
-site_highlight_body :: proc(arena: ^memory.Arena, body: string) -> string {
+site_highlight_body :: proc(arena: ^memory.Arena, body: string, from_page: string = "") -> string {
 	b := strings.builder_make(arena)
 	at := 0
 	for at < len(body) {
@@ -625,7 +857,7 @@ site_highlight_body :: proc(arena: ^memory.Arena, body: string) -> string {
 			break
 		}
 		code := html_unescape(arena, body[code_start:code_start + code_end_rel])
-		highlighted := lex_highlight_source(arena, code)
+		highlighted := lex_highlight_source(arena, code, from_page)
 		_ = strings.builder_append_string(&b, "<pre class=\"lex\"><code>")
 		_ = strings.builder_append_string(&b, highlighted)
 		_ = strings.builder_append_string(&b, "</code></pre>")
@@ -650,7 +882,7 @@ site_highlight_body :: proc(arena: ^memory.Arena, body: string) -> string {
 	return strings.builder_to_string(&b)
 }
 
-site_read_source_page :: proc(arena: ^memory.Arena, file_path: string, extract_headings: bool) -> (page: Source_Page, ok: bool) {
+site_read_source_page :: proc(arena: ^memory.Arena, file_path: string, page_path: string, extract_headings: bool) -> (page: Source_Page, ok: bool) {
 	raw, read_ok := os.read_entire_file(arena, file_path)
 	if !read_ok {
 		args := [1]format.Value{format.value(file_path)}
@@ -666,7 +898,8 @@ site_read_source_page :: proc(arena: ^memory.Arena, file_path: string, extract_h
 		write_stderr_fmt(arena, "lextool: {} has no <main>...</main>\n", args[:])
 		return {}, false
 	}
-	body = site_highlight_body(arena, body)
+	body = site_autolink_prose_code(arena, body, page_path)
+	body = site_highlight_body(arena, body, page_path)
 	if extract_headings {
 		body, page.headings = site_process_headings(arena, body)
 	}
@@ -995,7 +1228,7 @@ site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sect
 	}
 	head_html, _ := format.format_arena(
 		arena,
-		"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{0}</title>\n<meta name=\"description\" content=\"{1}\">\n<meta name=\"theme-color\" content=\"#f5f8f4\">\n<link rel=\"canonical\" href=\"{2}\">\n<meta property=\"og:site_name\" content=\"Lex Programming Language\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"{0}\">\n<meta property=\"og:description\" content=\"{1}\">\n<meta property=\"og:url\" content=\"{2}\">\n<meta property=\"og:image\" content=\"{3}\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"og:image:alt\" content=\"Lex Programming Language\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:title\" content=\"{0}\">\n<meta name=\"twitter:description\" content=\"{1}\">\n<meta name=\"twitter:image\" content=\"{3}\">\n<link rel=\"icon\" href=\"{4}favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"stylesheet\" href=\"{4}style.css\">\n<script src=\"{4}hints.js\" defer></script>\n<script src=\"{4}nav.js\" data-root=\"{4}\" defer></script>\n</head>\n<body class=\"section-{5} {6}\">\n<a class=\"skip\" href=\"#content\">Skip to the content</a>\n",
+		"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{0}</title>\n<meta name=\"description\" content=\"{1}\">\n<meta name=\"theme-color\" content=\"#f5f8f4\" media=\"(prefers-color-scheme: light)\">\n<meta name=\"theme-color\" content=\"#0f1612\" media=\"(prefers-color-scheme: dark)\">\n<link rel=\"canonical\" href=\"{2}\">\n<meta property=\"og:site_name\" content=\"Lex Programming Language\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"{0}\">\n<meta property=\"og:description\" content=\"{1}\">\n<meta property=\"og:url\" content=\"{2}\">\n<meta property=\"og:image\" content=\"{3}\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"og:image:alt\" content=\"Lex Programming Language\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:title\" content=\"{0}\">\n<meta name=\"twitter:description\" content=\"{1}\">\n<meta name=\"twitter:image\" content=\"{3}\">\n<link rel=\"icon\" href=\"{4}favicon.svg\" type=\"image/svg+xml\">\n<script>(function(){{try{{var t=localStorage.getItem(\"lex-theme\");if(t===\"dark\"||t===\"light\")document.documentElement.dataset.theme=t;}}catch(e){{}}}})();</script>\n<link rel=\"stylesheet\" href=\"{4}style.css\">\n<script src=\"{4}hints.js\" defer></script>\n<script src=\"{4}nav.js\" data-root=\"{4}\" defer></script>\n</head>\n<body class=\"section-{5} {6}\">\n<a class=\"skip\" href=\"#content\">Skip to the content</a>\n",
 		head_args[:],
 	)
 	_ = strings.builder_append_string(&b, head_html)
@@ -1034,7 +1267,7 @@ site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sect
 	if spec.is_doc {
 		_ = strings.builder_append_string(&b, site_render_tree(arena, spec.path, sections))
 	}
-	_ = strings.builder_append_string(&b, "</div>\n</details>\n</div>\n</header>\n")
+	_ = strings.builder_append_string(&b, "</div>\n</details>\n<button type=\"button\" id=\"theme-toggle\" class=\"theme-toggle\" aria-label=\"Toggle color theme\" title=\"Toggle color theme\"><svg class=\"icon icon-sun\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2\"/><path d=\"M12 20v2\"/><path d=\"m4.93 4.93 1.41 1.41\"/><path d=\"m17.66 17.66 1.41 1.41\"/><path d=\"M2 12h2\"/><path d=\"M20 12h2\"/><path d=\"m6.34 17.66-1.41 1.41\"/><path d=\"m19.07 4.93-1.41 1.41\"/></svg><svg class=\"icon icon-moon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg></button>\n</div>\n</header>\n")
 
 	if spec.is_doc {
 		_ = strings.builder_append_string(&b, "<main id=\"content\" class=\"documentation\">\n")

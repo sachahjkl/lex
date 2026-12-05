@@ -95,15 +95,15 @@ comment       = "//" { byte except line end }</code></pre>
 <tr><th>Kind</th><th>Literal form</th><th>Rules and bounds</th></tr>
 </thead>
 <tbody>
-<tr><td><code>Integer</code></td><td><code>0</code>, <code>42</code>, <code>-7</code>, <code>64 MiB</code></td><td>Signed 64-bit integer with overflow checks on <code>+</code>, <code>-</code>, <code>*</code>, and <code>/</code>. No operation wraps.</td></tr>
-<tr><td><code>Boolean</code></td><td><code>true</code>, <code>false</code></td><td>Required by <code>if</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>!</code>, and predicates. Integers never coerce to booleans.</td></tr>
-<tr><td><code>Text</code></td><td><code>"hello ${name}"</code></td><td>Valid UTF-8 with <code>\\</code>, <code>\"</code>, <code>\$</code>, <code>\u{XXXXXX}</code> escapes and <code>${expr}</code> interpolation.</td></tr>
-<tr><td><code>Hash</code></td><td><code>blake3:&lt;64 lower hex&gt;</code></td><td>Exact 32-byte BLAKE3 digest. Uppercase hex or wrong length refuses with <code>Hash_Not_Valid</code>.</td></tr>
-<tr><td><code>Member</code></td><td><code>.french</code>, <code>.Read</code></td><td>Closed enum member literal.</td></tr>
-<tr><td><code>Flag_Set</code></td><td><code>.Read | .Write</code></td><td>Unordered set of unique enum members. Duplicate members refuse with <code>Set_Member_Twice</code>.</td></tr>
-<tr><td><code>Record</code></td><td><code>{ x = 0, width = 10 }</code></td><td>Lazy key-value record with canonical sorted field shape.</td></tr>
-<tr><td><code>List</code></td><td><code>[1, 2, 3]</code>, <code>[]</code></td><td>Ordered sequence of values; concatenated with <code>++</code>.</td></tr>
-<tr><td><code>Function</code></td><td><code>(x, y = 1) =&gt; x + y</code></td><td>Up to 12 parameters; captures enclosing bindings by thunk reference; supports kind annotations and defaults.</td></tr>
+<tr id="kind-integer"><td><code>Integer</code></td><td><code>0</code>, <code>42</code>, <code>-7</code>, <code>64 MiB</code></td><td>Signed 64-bit integer with overflow checks on <code>+</code>, <code>-</code>, <code>*</code>, and <code>/</code>. No operation wraps.</td></tr>
+<tr id="kind-boolean"><td><code>Boolean</code></td><td><code>true</code>, <code>false</code></td><td>Required by <code>if</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>!</code>, and predicates. Integers never coerce to booleans.</td></tr>
+<tr id="kind-text"><td><code>Text</code></td><td><code>"hello ${name}"</code></td><td>Valid UTF-8 with <code>\\</code>, <code>\"</code>, <code>\$</code>, <code>\u{XXXXXX}</code> escapes and <code>${expr}</code> interpolation.</td></tr>
+<tr id="kind-hash"><td><code>Hash</code></td><td><code>blake3:&lt;64 lower hex&gt;</code></td><td>Exact 32-byte BLAKE3 digest. Uppercase hex or wrong length refuses with <code>Hash_Not_Valid</code>.</td></tr>
+<tr id="kind-member"><td><code>Member</code></td><td><code>.french</code>, <code>.Read</code></td><td>Closed enum member literal.</td></tr>
+<tr id="kind-flag-set"><td><code>Flag_Set</code></td><td><code>.Read | .Write</code></td><td>Unordered set of unique enum members. Duplicate members refuse with <code>Set_Member_Twice</code>.</td></tr>
+<tr id="kind-record"><td><code>Record</code></td><td><code>{ x = 0, width = 10 }</code></td><td>Lazy key-value record with canonical sorted field shape.</td></tr>
+<tr id="kind-list"><td><code>List</code></td><td><code>[1, 2, 3]</code>, <code>[]</code></td><td>Ordered sequence of values; concatenated with <code>++</code>.</td></tr>
+<tr id="kind-function"><td><code>Function</code></td><td><code>(x, y = 1) =&gt; x + y</code></td><td>Up to 12 parameters; captures enclosing bindings by thunk reference; supports kind annotations and defaults.</td></tr>
 </tbody>
 </table>
 </div>

@@ -20,16 +20,16 @@
 <tr><th>Primitive</th><th>Meaning</th></tr>
 </thead>
 <tbody>
-<tr><td><code>lexicon { ... }</code></td><td>Tagged lexicon record holding metadata, <code>source</code>, <code>inputs</code>, <code>outputs</code>, and optional <code>development</code>.</td></tr>
-<tr><td><code>plan { ... }</code></td><td>Tagged system or session plan record.</td></tr>
-<tr><td><code>described(value, meta)</code></td><td>Attaches metadata to <code>value</code> transparently without changing recipe or tree hashes.</td></tr>
-<tr><td><code>module(blake3:...)</code></td><td>Typed content-addressed module object reference (<code>Module_Ref</code>).</td></tr>
-<tr><td><code>here()</code></td><td>Typed <code>Tree_Ref</code> of the source tree that holds the current declaration file.</td></tr>
-<tr><td><code>import("path.lex")</code></td><td>Evaluates a relative <code>.lex</code> file inside the same tree; refuses <code>..</code>, leading <code>/</code>, and non-<code>.lex</code> paths.</td></tr>
-<tr><td><code>declaration(blake3:...)</code></td><td>Lazy reference to the lexicon of a content-addressed tree; its value is its <code>outputs</code>.</td></tr>
-<tr><td><code>recipe(builder, args)</code></td><td>Lazy build specification identified by its domain-separated BLAKE3 <code>recipe_hash</code>.</td></tr>
-<tr><td><code>store(name, rights)</code></td><td>Store access grant using a flag set such as <code>.Read | .Write</code>.</td></tr>
-<tr><td><code>github(...)</code>, <code>git(...)</code>, <code>archive(...)</code>, <code>github_release(...)</code></td><td>Typed input source records resolved through <code>pins.lex</code>; never touch the network during evaluation.</td></tr>
+<tr id="decl-lexicon"><td><code>lexicon { ... }</code></td><td>Tagged lexicon record holding metadata, <code>source</code>, <code>inputs</code>, <code>outputs</code>, and optional <code>development</code>.</td></tr>
+<tr id="decl-plan"><td><code>plan { ... }</code></td><td>Tagged system or session plan record.</td></tr>
+<tr id="decl-described"><td><code>described(value, meta)</code></td><td>Attaches metadata to <code>value</code> transparently without changing recipe or tree hashes.</td></tr>
+<tr id="decl-module"><td><code>module(blake3:...)</code></td><td>Typed content-addressed module object reference (<code>Module_Ref</code>).</td></tr>
+<tr id="decl-here"><td><code>here()</code></td><td>Typed <code>Tree_Ref</code> of the source tree that holds the current declaration file.</td></tr>
+<tr id="decl-import"><td><code>import("path.lex")</code></td><td>Evaluates a relative <code>.lex</code> file inside the same tree; refuses <code>..</code>, leading <code>/</code>, and non-<code>.lex</code> paths.</td></tr>
+<tr id="decl-declaration"><td><code>declaration(blake3:...)</code></td><td>Lazy reference to the lexicon of a content-addressed tree; its value is its <code>outputs</code>.</td></tr>
+<tr id="decl-recipe"><td><code>recipe(builder, args)</code></td><td>Lazy build specification identified by its domain-separated BLAKE3 <code>recipe_hash</code>.</td></tr>
+<tr id="decl-store"><td><code>store(name, rights)</code></td><td>Store access grant using a flag set such as <code>.Read | .Write</code>.</td></tr>
+<tr id="decl-inputs"><td><code>github(...)</code>, <code>git(...)</code>, <code>archive(...)</code>, <code>github_release(...)</code></td><td>Typed input source records resolved through <code>pins.lex</code>; never touch the network during evaluation.</td></tr>
 </tbody>
 </table>
 </div>
