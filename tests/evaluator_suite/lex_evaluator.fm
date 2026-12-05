@@ -1,13 +1,13 @@
-module evaluator_suite
+#module evaluator_suite
 
-import "formula:collections"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "lex:evaluator"
-import lex_parser "lex:parser"
-import module "lex:schema"
-import module_file_writer "lex:schema"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "lex:evaluator"
+lex_parser :: #import "lex:parser"
+module :: #import "lex:schema"
+module_file_writer :: #import "lex:schema"
 
 // The fake host of the tests. Each call is an effect: the host writes its
 // name in the log, in the order of the runs, and gives the number of the

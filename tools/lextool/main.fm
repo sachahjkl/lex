@@ -1,11 +1,11 @@
 // Project automation tool for Lex: check, build, test, docs_verify, site, package, and ci.
 // Build with: formula --collection lex=src --out build build tools/lextool/build.fm
 // Run from the repository root: ./build/lextool <command>
-module lextool
+#module lextool
 
-import "commands"
-import "formula:memory"
-import "formula:os"
+#import "commands"
+#import "std:memory"
+#import "std:os"
 
 USAGE :: "usage: lextool check | build [--release] [--windows] | test | docs_verify | site | package | ci\n"
 

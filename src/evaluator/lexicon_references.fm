@@ -4,12 +4,12 @@
 // outputs of a lexicon as the value of a reference
 // (src/md/features/lexicon_inputs.md, "The evaluation of a declaration
 // reference").
-module evaluator
+#module evaluator
 
-import "lex:blake3"
-import declaration_eval "lex:output"
-import lexicon_metadata "lex:metadata"
-import lex_parser "lex:parser"
+#import "lex:blake3"
+declaration_eval :: #import "lex:output"
+lexicon_metadata :: #import "lex:metadata"
+lex_parser :: #import "lex:parser"
 
 // The declaration of a chunk that no lexicon text holds: a binding of the
 // caller, or a pins.lex.

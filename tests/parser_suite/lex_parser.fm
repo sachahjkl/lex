@@ -1,13 +1,13 @@
-module parser_suite
+#module parser_suite
 
-import "formula:format"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "lex:hash_table"
-import console_condition "lex:language"
-import "lex:parser"
-import value_kinds "lex:units"
+#import "std:format"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "lex:hash_table"
+console_condition :: #import "lex:language"
+#import "lex:parser"
+value_kinds :: #import "lex:units"
 
 Parser_Ctx :: struct {
 	arena: ^memory.Arena,

@@ -1,12 +1,12 @@
 // Shared filesystem, process, and string utilities for `tools/lextool`.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:sort"
-import "formula:strings"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sort"
+#import "std:strings"
 
 write_stdout :: proc(text: string) {
 	_ = os.write_standard_output(text)
@@ -93,7 +93,7 @@ build_formula_args :: proc(arena: ^memory.Arena, release: bool, tail: []string) 
 	if lib_dir, has_lib := os.environment_get(arena, "FORMULA_LIBRARY"); has_lib && len(lib_dir) > 0 {
 		if !collections.array_append(&cmd, "--collection") do return nil, false
 		kv_args := [1]format.Value{format.value(lib_dir)}
-		kv, kv_ok := format.format_arena(arena, "formula={}", kv_args[:])
+		kv, kv_ok := format.format_arena(arena, "std={}", kv_args[:])
 		if !kv_ok do return nil, false
 		if !collections.array_append(&cmd, kv) do return nil, false
 	}

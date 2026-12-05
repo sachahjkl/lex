@@ -1,10 +1,10 @@
-module cli_test
+#module cli_test
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "lex:cli"
-import "lex:driver"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "lex:cli"
+#import "lex:driver"
 
 // run: run_all() == 0
 

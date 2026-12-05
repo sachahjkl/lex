@@ -1,10 +1,10 @@
-module evaluator_suite
+#module evaluator_suite
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "lex:evaluator"
-import declaration_eval "lex:output"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "lex:evaluator"
+declaration_eval :: #import "lex:output"
 
 // String escapes and `${expr}` interpolation: valid escapes, Unicode scalar
 // values, nested interpolation, formatted scalar kinds, and strict refusals.

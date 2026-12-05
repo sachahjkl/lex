@@ -2,20 +2,20 @@
 // (`--out build`): emits a static Linux x86-64 ELF64 binary (`lextool`) by
 // default, or a native Windows x86-64 PE32+ executable (`lextool.exe`) when
 // invoked with `--target windows`.
-module build
+#module build
 
-import "base:compiler"
-import "base:target"
-import "formula:elf"
-import "formula:pe"
-import "formula:windows"
+#import "base:compiler"
+#import "base:target"
+#import "std:binary/elf"
+#import "std:binary/pe"
+#import "std:sys/windows"
 
 #run build()
 
 build :: proc() {
 	workspace := compiler.workspace_create()
 	assert(compiler.workspace_compile(workspace, "main.fm"))
-	when target.OS == .Windows {
+	#if target.OS == .Windows {
 		kernel32_names := windows.KERNEL32_PROCEDURES
 		imports := [1]pe.Import_Library{{
 			library_name = "kernel32.dll",

@@ -1,11 +1,11 @@
-module tools_test
+#module tools_test
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import lex_parser "lex:parser"
-import "lex:tools"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+lex_parser :: #import "lex:parser"
+#import "lex:tools"
 
 // run: run_all() == 0
 

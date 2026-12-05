@@ -1,14 +1,14 @@
 // Evaluates every verified Lex code block in site/**/*.html and site/SKILL.md
 // directly against the real Lex evaluator and canonical formatter.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
-import "lex:driver"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "lex:driver"
 
 docs_verify :: proc(arena: ^memory.Arena) -> bool {
 	html_files := collections.array_make(arena, string)

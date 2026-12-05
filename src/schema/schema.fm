@@ -3,10 +3,10 @@
 // Zero-allocation binary schema format describing typed host records and closed
 // enums for console-mode commands and record literals, plus the closed metadata
 // enums (Subject, Module_Category) and Error_Record structure.
-module schema
+#module schema
 
-import "base:intrinsics"
-import "lex:units"
+#import "base:intrinsics"
+#import "lex:units"
 
 PARAMETER_CAPACITY :: 12
 RECORD_SIZE_LIMIT :: 256

@@ -1,10 +1,10 @@
 // Canonical recipe specifications and domain-separated BLAKE3 recipe hashing
 // for standalone Lex declarations.
-module output
+#module output
 
-import "lex:blake3"
-import "lex:tree"
-import "lex:units"
+#import "lex:blake3"
+#import "lex:tree"
+#import "lex:units"
 
 RECIPE_HASH_DOMAIN :: "modus recipe v2"
 MODULE_BUILDER_DOMAIN :: "modus builder module v1"

@@ -6,11 +6,11 @@
 //   - Size-blocks family: blocks only (incompatible with byte-sized units).
 //   - Time family: ns (1), us (1000), ms (1_000_000), s (1_000_000_000).
 // Zero silent truncation and zero wrapping.
-module evaluator
+#module evaluator
 
-import console_language "lex:language"
-import enum_word "lex:units"
-import value_kinds "lex:units"
+console_language :: #import "lex:language"
+enum_word :: #import "lex:units"
+value_kinds :: #import "lex:units"
 
 // Closed set of unit dimension families.
 @(private)

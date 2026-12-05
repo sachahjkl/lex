@@ -1,11 +1,11 @@
-// BLAKE3 content hash wrapper over `formula:crypto`.
+// BLAKE3 content hash wrapper over `std:crypto`.
 //
 // Keeps Lex's freestanding, zero-allocation BLAKE3 surface (`Hash`, `Hasher`,
 // `hash`, `derive_key`, `keyed_hash`, `hasher_make*`, `hasher_update`,
 // `hasher_finish`) backed directly by Formula's standard library.
-module blake3
+#module blake3
 
-import "formula:crypto"
+#import "std:crypto"
 
 HASH_SIZE  :: crypto.BLAKE3_DIGEST_SIZE // 32 bytes.
 BLOCK_SIZE :: crypto.BLAKE3_BLOCK_SIZE  // 64 bytes.

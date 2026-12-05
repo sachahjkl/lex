@@ -1,13 +1,13 @@
 // Pure built-in standard library functions, string interpolation formatting,
 // list concatenation, record destructuring, and OSA diagnostic suggestions for
 // the Lex v2 VM (src/md/features/declarations.md, "Lex v2 engine").
-module evaluator
+#module evaluator
 
-import console_language "lex:language"
-import module "lex:schema"
-import text_encoding "lex:text"
-import value_kinds "lex:units"
-import lex_parser "lex:parser"
+console_language :: #import "lex:language"
+module :: #import "lex:schema"
+text_encoding :: #import "lex:text"
+value_kinds :: #import "lex:units"
+lex_parser :: #import "lex:parser"
 
 // ---- OSA Levenshtein nearest-name suggestions for diagnostics.
 

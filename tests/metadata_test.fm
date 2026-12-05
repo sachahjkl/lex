@@ -1,9 +1,9 @@
-module metadata_test
+#module metadata_test
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "lex:metadata"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "lex:metadata"
 
 // run: run_all() == 0
 

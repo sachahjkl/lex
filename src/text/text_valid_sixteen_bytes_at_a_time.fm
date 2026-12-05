@@ -2,9 +2,9 @@
 // sequences (src/md/data/utf8_validation.md). Printable ASCII spans (0x20..0x7E)
 // validate 8 bytes per word in 6 ALU ops without SIMD overhead or stack copies
 // for short identifiers and strings.
-module text
+#module text
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // text_valid_sixteen_bytes_at_a_time gives the exact answer of
 // text_valid_byte_by_byte for every input.

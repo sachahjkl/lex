@@ -9,11 +9,11 @@
 // reads a line that is not finished: a text with no end quote, a name the
 // input still types, any byte. It never stops at a fault: a byte that the
 // language does not take is one token of the kind Unknown.
-module language
+#module language
 
 LINE_CAPACITY :: 4096
 
-import "lex:blake3"
+#import "lex:blake3"
 
 // The kinds of tokens. The parser reads the operators one byte at a time;
 // the arrow '->' is a token of the signatures, not of an expression. The

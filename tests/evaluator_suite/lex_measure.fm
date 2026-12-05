@@ -1,16 +1,16 @@
-module evaluator_suite
+#module evaluator_suite
 
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:sort"
-import "formula:strings"
-import "formula:testing"
-import "lex:blake3"
-import "lex:evaluator"
-import "lex:hash_table"
-import declaration_eval "lex:output"
-import lex_parser "lex:parser"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sort"
+#import "std:strings"
+#import "std:testing"
+#import "lex:blake3"
+#import "lex:evaluator"
+#import "lex:hash_table"
+declaration_eval :: #import "lex:output"
+lex_parser :: #import "lex:parser"
 
 // Opt-in performance measurement suite for Lex (M1-M5, W1-W3).
 // Never asserts wall-clock timings; prints min/median of MEASURE_ROUNDS,

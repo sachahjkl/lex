@@ -1,10 +1,10 @@
 // Validates changelog.d/ fragments and ROADMAP.md structure.
-module commands
+#module commands
 
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
 
 FRAGMENT_TYPES :: [6]string{"Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"}
 SUBJECT_SIZE_MAX :: 48

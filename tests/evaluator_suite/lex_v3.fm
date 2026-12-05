@@ -1,13 +1,13 @@
-module evaluator_suite
+#module evaluator_suite
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "lex:blake3"
-import "lex:evaluator"
-import declaration_eval "lex:output"
-import lex_parser "lex:parser"
-import value_kinds "lex:units"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "lex:blake3"
+#import "lex:evaluator"
+declaration_eval :: #import "lex:output"
+lex_parser :: #import "lex:parser"
+value_kinds :: #import "lex:units"
 
 @(private = "file")
 v3_decl_ws :: proc(arena: ^memory.Arena, pools: evaluator.Declaration_Pools = {nodes = 16384, text_bytes = 256 * 1024}) -> ^evaluator.Declaration_Workspace {

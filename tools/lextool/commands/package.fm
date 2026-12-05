@@ -1,18 +1,18 @@
 // Release archive packager: builds optimized `lex` / `lex.exe`, creates latest
-// and versioned archives (.tar.gz on Linux using pure `formula:tar` +
-// `formula:compress`, .zip on Windows using pure `formula:zip`) with README.md
+// and versioned archives (.tar.gz on Linux using pure `std:archive/tar` +
+// `std:archive/compress`, .zip on Windows using pure `std:archive/zip`) with README.md
 // and LICENSE, and writes matching .sha256 checksum files into build/dist/.
-module commands
+#module commands
 
-import "formula:compress"
-import "formula:crypto"
-import "formula:encoding"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:tar"
-import "formula:zip"
+#import "std:archive/compress"
+#import "std:crypto"
+encoding :: #import "std:encoding/base"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:archive/tar"
+#import "std:archive/zip"
 
 LEX_RELEASE_VERSION :: "0.1.0"
 DIST_DIR            :: "build/dist"
@@ -60,7 +60,7 @@ package_release :: proc(arena: ^memory.Arena) -> bool {
 	versioned_name, _ := format.format_arena(arena, "lex-{}-linux-x64.tar.gz", ver_args[:])
 	archive_bytes: []u8
 
-	when os.USE_WINDOWS {
+	#if os.USE_WINDOWS {
 		latest_name = "lex-windows-x64.zip"
 		versioned_name, _ = format.format_arena(arena, "lex-{}-windows-x64.zip", ver_args[:])
 		zw := zip.zip_writer_init(arena)

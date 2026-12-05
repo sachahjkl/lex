@@ -11,11 +11,11 @@
 //
 // This is a contract package: it imports contract packages only, calls no
 // kernel operation, and allocates no memory.
-module pins
+#module pins
 
-import "lex:blake3"
-import declaration_eval "lex:output"
-import text_encoding "lex:text"
+#import "lex:blake3"
+declaration_eval :: #import "lex:output"
+text_encoding :: #import "lex:text"
 
 // Plan value: the pins of one lexicon. A lexicon names a few inputs (the
 // lexicons of the repository name at most one); 32 is room for a lexicon

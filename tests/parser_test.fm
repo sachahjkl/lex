@@ -1,10 +1,10 @@
-module parser_test
+#module parser_test
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "lex:parser"
-import "parser_suite"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "lex:parser"
+#import "parser_suite"
 
 // run: run_all() == 0
 
@@ -28,13 +28,13 @@ run_all :: proc() -> int {
 
 	t: testing.T
 
-	// interner_test.fm (2 tests)
+	// interner.fm (2 tests)
 	parser_suite.interner_refuses_bad_buffers_and_capacity(&t)
 	memory.arena_reset(&arena, base_mark)
 	parser_suite.interner_dedup_and_clear(&t)
 	memory.arena_reset(&arena, base_mark)
 
-	// lex_parser_test.fm (28 tests)
+	// lex_parser.fm (28 tests)
 	parser_suite.ast_node_is_16_bytes_and_tree_has_no_inline_bloat(&t)
 	memory.arena_reset(&arena, base_mark)
 	parser_suite.parse_refusals_at_the_text_bounds(&t, &ctx)

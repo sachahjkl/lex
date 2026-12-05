@@ -1,6 +1,6 @@
-module evaluator
+#module evaluator
 
-import errors "lex:schema"
+errors :: #import "lex:schema"
 
 // A list that a host keeps past the line that made it: a variable of the
 // console (src/md/features/declarations.md, "The functions of layer 4 as

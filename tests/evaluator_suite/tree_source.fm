@@ -1,13 +1,13 @@
-module evaluator_suite
+#module evaluator_suite
 
-import "formula:collections"
-import "formula:memory"
-import "formula:sort"
-import "formula:strings"
-import "lex:blake3"
-import "lex:evaluator"
-import declaration_eval "lex:output"
-import tree_hash "lex:tree"
+#import "std:collections"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
+#import "lex:blake3"
+#import "lex:evaluator"
+declaration_eval :: #import "lex:output"
+tree_hash :: #import "lex:tree"
 
 // A tree source for the tests of the evaluator: the nodes and the files of
 // trees given as lists of files. A named tree keeps its root node under the

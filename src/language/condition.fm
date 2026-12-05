@@ -1,7 +1,7 @@
 // Condition head parsing and value checks for Lex table `where` arguments.
-module language
+#module language
 
-import "lex:schema"
+#import "lex:schema"
 
 Comparison :: enum u8 {
 	Equal            = 0,

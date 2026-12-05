@@ -1,15 +1,15 @@
 // Standalone `lex` CLI: eval, fmt, lint, check, version, and --help.
-module lex_cli
+#module lex_cli
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
-import "lex:driver"
-import lex_parser "lex:parser"
-import lex_tools "lex:tools"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "lex:driver"
+lex_parser :: #import "lex:parser"
+lex_tools :: #import "lex:tools"
 
 LEX_VERSION                  :: "0.1.0"
 CLI_LINT_DIAGNOSTIC_CAPACITY :: 256

@@ -1,10 +1,10 @@
 // Semantic CLI output styling: plain text by default when piped or under
 // NO_COLOR, and ANSI styling on interactive terminals or --color=always.
-module lex_cli
+#module lex_cli
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
 
 Color_Mode :: enum u8 {
 	Auto,

@@ -1,19 +1,19 @@
 // Reusable host driver for evaluating Lex declarations to canonical Lex or JSON
 // output and formatting Lex sources. Shared by `src/cli` and `tools/lextool`.
-module driver
+#module driver
 
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
-import "lex:blake3"
-import lex_evaluator "lex:evaluator"
-import declaration_eval "lex:output"
-import lex_parser "lex:parser"
-import lex_tools "lex:tools"
-import tree_hash "lex:tree"
-import value_kinds "lex:units"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "lex:blake3"
+lex_evaluator :: #import "lex:evaluator"
+declaration_eval :: #import "lex:output"
+lex_parser :: #import "lex:parser"
+lex_tools :: #import "lex:tools"
+tree_hash :: #import "lex:tree"
+value_kinds :: #import "lex:units"
 
 LEX_EVAL_OUTPUT_BYTES_FIRST :: 64 * 1024
 LEX_EVAL_OUTPUT_BYTES_MOST  :: 256 * 1024 * 1024

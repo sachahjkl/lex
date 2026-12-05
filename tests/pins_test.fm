@@ -1,12 +1,12 @@
-module pins_test
+#module pins_test
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "lex:blake3"
-import declaration_eval "lex:output"
-import "lex:pins"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "lex:blake3"
+declaration_eval :: #import "lex:output"
+#import "lex:pins"
 
 // run: run_all() == 0
 

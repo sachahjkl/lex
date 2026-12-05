@@ -19,4 +19,4 @@ type: Added
 
 ## Verification
 
-Run `odin run tools/lextool -collection:lex=src -- check` to validate every fragment and `ROADMAP.md`.
+Run `./build/lextool check` to validate every fragment and `ROADMAP.md`.

@@ -1,11 +1,11 @@
-module evaluator_suite
+#module evaluator_suite
 
-import "formula:memory"
-import "formula:testing"
-import "lex:blake3"
-import "lex:evaluator"
-import declaration_eval "lex:output"
-import plans_recipes "lex:output"
+#import "std:memory"
+#import "std:testing"
+#import "lex:blake3"
+#import "lex:evaluator"
+declaration_eval :: #import "lex:output"
+plans_recipes :: #import "lex:output"
 
 @(private = "file")
 test_described_eval :: proc(t: ^testing.T, arena: ^memory.Arena, source: string, field_path: string = "") -> (ws: ^evaluator.Declaration_Workspace, res: evaluator.Declaration_Result) {

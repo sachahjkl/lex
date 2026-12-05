@@ -1,9 +1,9 @@
-module evaluator_suite
+#module evaluator_suite
 
-import "formula:memory"
-import "formula:strings"
-import "lex:blake3"
-import "lex:evaluator"
+#import "std:memory"
+#import "std:strings"
+#import "lex:blake3"
+#import "lex:evaluator"
 
 repeat_str :: proc(arena: ^memory.Arena, text: string, count: int) -> string {
 	b := strings.builder_make(arena)

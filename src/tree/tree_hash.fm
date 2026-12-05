@@ -37,11 +37,11 @@
 //
 // The tree hash uses BLAKE3 derive-key mode under TREE_HASH_DOMAIN so a tree
 // hash can never collide with a plain object hash (blake3.hash).
-module tree
+#module tree
 
-import "lex:blake3"
-import enum_word "lex:units"
-import text_encoding "lex:text"
+#import "lex:blake3"
+enum_word :: #import "lex:units"
+text_encoding :: #import "lex:text"
 
 // Size in bytes of the canonical tree header: the format header, then the
 // count of the entries.

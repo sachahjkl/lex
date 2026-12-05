@@ -5,11 +5,11 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module metadata
+#module metadata
 
-import enum_word "lex:units"
-import module "lex:schema"
-import text_encoding "lex:text"
+enum_word :: #import "lex:units"
+module :: #import "lex:schema"
+text_encoding :: #import "lex:text"
 
 // Bounds on metadata fields and collections.
 ABOUT_BYTES_MOST :: 160

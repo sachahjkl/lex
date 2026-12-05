@@ -1,11 +1,11 @@
-module evaluator_suite
+#module evaluator_suite
 
-import "formula:collections"
-import "formula:memory"
-import "formula:testing"
-import "lex:evaluator"
-import lex_parser "lex:parser"
-import errors "lex:schema"
+#import "std:collections"
+#import "std:memory"
+#import "std:testing"
+#import "lex:evaluator"
+lex_parser :: #import "lex:parser"
+errors :: #import "lex:schema"
 
 // An evaluation with no list, whose items a test fills with list_items_add.
 @(private = "file")

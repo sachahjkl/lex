@@ -13,14 +13,14 @@
 // node of a tree and a file, each checked against its hash at the border
 // (src/md/features/lexicon_inputs.md, "The evaluation of a declaration
 // reference").
-module output
+#module output
 
-import "lex:blake3"
-import byte_order "lex:tree"
-import enum_word "lex:units"
-import text_encoding "lex:text"
-import tree_hash "lex:tree"
-import value_kinds "lex:units"
+#import "lex:blake3"
+byte_order :: #import "lex:tree"
+enum_word :: #import "lex:units"
+text_encoding :: #import "lex:text"
+tree_hash :: #import "lex:tree"
+value_kinds :: #import "lex:units"
 
 // ---- Read-only input bundle format.
 //

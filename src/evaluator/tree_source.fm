@@ -2,11 +2,11 @@
 // evaluation reaches, each by its hash, and the walk of a path through the
 // nodes of a tree (src/md/features/lexicon_inputs.md, "The evaluation of a
 // declaration reference").
-module evaluator
+#module evaluator
 
-import "lex:blake3"
-import declaration_eval "lex:output"
-import tree_hash "lex:tree"
+#import "lex:blake3"
+declaration_eval :: #import "lex:output"
+tree_hash :: #import "lex:tree"
 
 // The result of a walk of a path in a tree: the entry at the path, or why
 // there is none. absent is the hash of the object that the source does not

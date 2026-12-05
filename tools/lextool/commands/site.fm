@@ -2,16 +2,16 @@
 // highlighting, 3-column documentation layout, non-shifting mobile menu,
 // search index, CNAME output, internal link/anchor verification, SKILL.md
 // verification, and live evaluator verification.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
-import "lex:driver"
-import "lex:language"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "lex:driver"
+#import "lex:language"
 
 SITE_SOURCE         :: "site"
 SITE_OUTPUT         :: "build/site"
