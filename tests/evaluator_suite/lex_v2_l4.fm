@@ -225,15 +225,15 @@ in "${m.net.host}:${m.net.port}:${m.dead}:${m.keep}"
 	testing.expect(t, res.ok && evaluator.value_text(&ws.evaluation, res.value) == "local:80:42:5")
 
 	// merge_deep step-budget protection against deep nesting / exponential blowup.
-	deep_b := strings.builder_make(arena)
+	deep_b := strings.builder_make(0, memory.arena_allocator(arena))
 	for _ in 0 ..< 70 {
-		_ = strings.builder_append_string(&deep_b, "{ a = ")
+		_, _ = strings.builder_write_string(&deep_b, "{ a = ")
 	}
-	_ = strings.builder_append_string(&deep_b, "1")
+	_, _ = strings.builder_write_string(&deep_b, "1")
 	for _ in 0 ..< 70 {
-		_ = strings.builder_append_string(&deep_b, " }")
+		_, _ = strings.builder_write_string(&deep_b, " }")
 	}
-	deep_rec := strings.builder_to_string(&deep_b)
+	deep_rec := strings.to_string(&deep_b)
 	res = evaluator.declaration_evaluate(ws, concat3(arena, "let x = ", deep_rec, " in merge_deep(x, x)"), "", cfg)
 	testing.expect(t, !res.ok && res.failure_kind == .Depth_Bound_Reached)
 

@@ -5,7 +5,6 @@
 #import "std:format"
 #import "std:memory"
 #import "std:os"
-#import "std:sort"
 #import "std:strings"
 
 write_stdout :: proc(text: string) {
@@ -16,34 +15,21 @@ write_stderr :: proc(text: string) {
 	_ = os.write_standard_error(text)
 }
 
-write_stderr_fmt :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
-	mark := memory.arena_mark(arena)
-	defer memory.arena_reset(arena, mark)
-	if text, ok := format.format_arena(arena, template, args); ok {
-		write_stderr(text)
-	}
+write_stderr_fmt :: proc(template: string, args: ..any) {
+	format.eprint(template, ..args)
 }
 
-write_stdout_fmt :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
-	mark := memory.arena_mark(arena)
-	defer memory.arena_reset(arena, mark)
-	if text, ok := format.format_arena(arena, template, args); ok {
-		write_stdout(text)
-	}
+write_stdout_fmt :: proc(template: string, args: ..any) {
+	format.print(template, ..args)
 }
 
-directory_entry_name_less :: proc(left: os.Directory_Entry, right: os.Directory_Entry) -> bool {
-	return left.name < right.name
-}
-
-entries_sorted :: proc(arena: ^memory.Arena, folder: string) -> (entries: []os.Directory_Entry, ok: bool) {
-	entries, ok = os.list_directory(arena, folder)
-	if !ok {
-		args := [1]format.Value{format.value(folder)}
-		write_stderr_fmt(arena, "lextool: cannot read folder {}\n", args[:])
+entries_sorted :: proc(arena: ^memory.Arena, folder: string) -> (entries: []os.File_Info, ok: bool) {
+	read_err: os.Error
+	entries, read_err = os.read_directory(folder, memory.arena_allocator(arena))
+	if read_err != .None {
+		write_stderr_fmt("lextool: cannot read folder {}\n", folder)
 		return nil, false
 	}
-	sort.sort_slice(entries, directory_entry_name_less)
 	return entries, true
 }
 
@@ -51,58 +37,57 @@ make_directory_all :: proc(dir_path: string) -> bool {
 	if len(dir_path) == 0 || dir_path == "." {
 		return true
 	}
-	return os.make_directory_all(dir_path)
+	return os.make_directory_all(dir_path) == .None
 }
 
 remove_tree :: proc(target: string) -> bool {
-	if len(target) == 0 || !os.path_exists(target) {
+	if len(target) == 0 || !os.exists(target) {
 		return true
 	}
-	return os.remove_tree(target)
+	return os.remove_all(target) == .None
 }
 
 copy_raw :: proc(arena: ^memory.Arena, from: string, to: string) -> bool {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
-	data, read_ok := os.read_entire_file(arena, from)
-	if !read_ok {
-		args := [1]format.Value{format.value(from)}
-		write_stderr_fmt(arena, "lextool: cannot read {}\n", args[:])
+	data, read_err := os.read_entire_file(from, memory.arena_allocator(arena))
+	if read_err != .None {
+		write_stderr_fmt("lextool: cannot read {}\n", from)
 		return false
 	}
-	if !os.write_entire_file(to, data) {
-		args := [1]format.Value{format.value(to)}
-		write_stderr_fmt(arena, "lextool: cannot write {}\n", args[:])
+	if os.write_entire_file(to, data) != .None {
+		write_stderr_fmt("lextool: cannot write {}\n", to)
 		return false
 	}
 	return true
 }
 
 resolve_formula_binary :: proc(arena: ^memory.Arena) -> string {
-	if val, found := os.environment_get(arena, "FORMULA"); found && len(val) > 0 {
+	if val, found := os.lookup_env("FORMULA", memory.arena_allocator(arena)); found && len(val) > 0 {
 		return val
 	}
 	return "formula"
 }
 
-build_formula_args :: proc(arena: ^memory.Arena, release: bool, tail: []string) -> (args: []string, ok: bool) {
-	cmd := collections.array_make(arena, string)
+build_formula_command :: proc(arena: ^memory.Arena, exe: string, release: bool, tail: []string) -> (command: []string, ok: bool) {
+	alloc := memory.arena_allocator(arena)
+	cmd := collections.array_make(string, 0, alloc)
+	if collections.append(&cmd, exe) != .None do return nil, false
 	if release {
-		if !collections.array_append(&cmd, "--release") do return nil, false
+		if collections.append(&cmd, "--release") != .None do return nil, false
 	}
-	if lib_dir, has_lib := os.environment_get(arena, "FORMULA_LIBRARY"); has_lib && len(lib_dir) > 0 {
-		if !collections.array_append(&cmd, "--collection") do return nil, false
-		kv_args := [1]format.Value{format.value(lib_dir)}
-		kv, kv_ok := format.format_arena(arena, "std={}", kv_args[:])
-		if !kv_ok do return nil, false
-		if !collections.array_append(&cmd, kv) do return nil, false
+	if lib_dir, has_lib := os.lookup_env("FORMULA_LIBRARY", alloc); has_lib && len(lib_dir) > 0 {
+		if collections.append(&cmd, "--collection") != .None do return nil, false
+		kv := format.to_string("std={}", lib_dir, allocator = alloc)
+		if len(kv) == 0 do return nil, false
+		if collections.append(&cmd, kv) != .None do return nil, false
 	}
-	if !collections.array_append(&cmd, "--collection") do return nil, false
-	if !collections.array_append(&cmd, "lex=src") do return nil, false
+	if collections.append(&cmd, "--collection") != .None do return nil, false
+	if collections.append(&cmd, "lex=src") != .None do return nil, false
 	for item in tail {
-		if !collections.array_append(&cmd, item) do return nil, false
+		if collections.append(&cmd, item) != .None do return nil, false
 	}
-	return collections.array_slice(&cmd), true
+	return collections.to_slice(&cmd), true
 }
 
 run_formula :: proc(arena: ^memory.Arena, release: bool, tail: []string) -> bool {
@@ -110,18 +95,23 @@ run_formula :: proc(arena: ^memory.Arena, release: bool, tail: []string) -> bool
 	defer memory.arena_reset(arena, mark)
 
 	exe := resolve_formula_binary(arena)
-	args, ok := build_formula_args(arena, release, tail)
+	command, ok := build_formula_command(arena, exe, release, tail)
 	if !ok do return false
 
-	exit_code, run_ok := os.run_process(arena, exe, args)
-	if !run_ok {
-		fargs := [1]format.Value{format.value(exe)}
-		write_stderr_fmt(arena, "lextool: cannot start {}\n", fargs[:])
+	proc_handle, start_err := os.process_start(os.Process_Desc{command = command})
+	if start_err != .None {
+		write_stderr_fmt("lextool: cannot start {}\n", exe)
 		return false
 	}
-	if exit_code != 0 {
-		fargs := [2]format.Value{format.value(exe), format.value(exit_code)}
-		write_stderr_fmt(arena, "lextool: {} failed with exit code {}\n", fargs[:])
+	defer _ = os.process_close(&proc_handle)
+
+	state, wait_err := os.process_wait(&proc_handle)
+	if wait_err != .None {
+		write_stderr_fmt("lextool: cannot wait for {}\n", exe)
+		return false
+	}
+	if state.exit_code != 0 {
+		write_stderr_fmt("lextool: {} failed with exit code {}\n", exe, state.exit_code)
 		return false
 	}
 	return true
@@ -134,13 +124,12 @@ run_formula_quiet :: proc(arena: ^memory.Arena, release: bool, tail: []string) -
 	defer memory.arena_reset(arena, mark)
 
 	exe := resolve_formula_binary(arena)
-	args, ok := build_formula_args(arena, release, tail)
+	command, ok := build_formula_command(arena, exe, release, tail)
 	if !ok do return false
 
-	res, run_ok := os.run_process_capture(arena, exe, args)
-	if !run_ok {
-		fargs := [1]format.Value{format.value(exe)}
-		write_stderr_fmt(arena, "lextool: cannot start {}\n", fargs[:])
+	res, run_err := os.process_run(os.Process_Desc{command = command}, memory.arena_allocator(arena))
+	if run_err != .None {
+		write_stderr_fmt("lextool: cannot start {}\n", exe)
 		return false
 	}
 	if res.exit_code != 0 {
@@ -150,8 +139,7 @@ run_formula_quiet :: proc(arena: ^memory.Arena, release: bool, tail: []string) -
 		if len(res.stdout_bytes) > 0 {
 			write_stderr(transmute(string)res.stdout_bytes)
 		}
-		fargs := [2]format.Value{format.value(exe), format.value(res.exit_code)}
-		write_stderr_fmt(arena, "lextool: {} failed with exit code {}\n", fargs[:])
+		write_stderr_fmt("lextool: {} failed with exit code {}\n", exe, res.exit_code)
 		return false
 	}
 	return true
@@ -161,19 +149,19 @@ replace_all :: proc(arena: ^memory.Arena, text: string, old_sub: string, new_sub
 	if len(old_sub) == 0 || len(text) < len(old_sub) {
 		return text
 	}
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	cursor := 0
 	for cursor < len(text) {
 		rel := strings.index_string(text[cursor:], old_sub)
 		if rel < 0 {
-			_ = strings.builder_append_string(&b, text[cursor:])
+			_, _ = strings.builder_write_string(&b, text[cursor:])
 			break
 		}
-		_ = strings.builder_append_string(&b, text[cursor:cursor + rel])
-		_ = strings.builder_append_string(&b, new_sub)
+		_, _ = strings.builder_write_string(&b, text[cursor:cursor + rel])
+		_, _ = strings.builder_write_string(&b, new_sub)
 		cursor += rel + len(old_sub)
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 trim_right_byte :: proc "contextless" (text: string, ch: u8) -> string {
@@ -186,18 +174,18 @@ trim_right_byte :: proc "contextless" (text: string, ch: u8) -> string {
 
 split_lines :: proc(arena: ^memory.Arena, raw_text: string) -> []string {
 	text := replace_all(arena, raw_text, "\r\n", "\n")
-	lines := collections.array_make(arena, string)
+	lines := collections.array_make(string, 0, memory.arena_allocator(arena))
 	start := 0
 	for index := 0; index < len(text); index += 1 {
 		if text[index] == '\n' {
-			_ = collections.array_append(&lines, text[start:index])
+			_ = collections.append(&lines, text[start:index])
 			start = index + 1
 		}
 	}
 	if start < len(text) || len(text) == 0 {
-		_ = collections.array_append(&lines, text[start:])
+		_ = collections.append(&lines, text[start:])
 	}
-	return collections.array_slice(&lines)
+	return collections.to_slice(&lines)
 }
 
 count_byte :: proc "contextless" (text: string, target: u8) -> int {

@@ -19,15 +19,14 @@ Check_State :: struct {
 
 @(private = "file")
 fault :: proc(state: ^Check_State, file: string, line: int, message: string) {
-	args := [3]format.Value{format.value(file), format.value(line), format.value(message)}
-	write_stderr_fmt(state.arena, "lextool: {}:{}: {}\n", args[:])
+	write_stderr_fmt("lextool: {}:{}: {}\n", file, line, message)
 	state.fault_count += 1
 }
 
 @(private = "file")
 file_read :: proc(state: ^Check_State, file_path: string) -> (text: string, ok: bool) {
-	data, read_ok := os.read_entire_file(state.arena, file_path)
-	if !read_ok {
+	data, read_err := os.read_entire_file(file_path, memory.arena_allocator(state.arena))
+	if read_err != .None {
 		fault(state, file_path, 1, "cannot read the file")
 		return "", false
 	}
@@ -44,9 +43,8 @@ check :: proc(arena: ^memory.Arena) -> bool {
 		if entry.name == "README.md" {
 			continue
 		}
-		p_args := [1]format.Value{format.value(entry.name)}
-		file_path, _ := format.format_arena(arena, "changelog.d/{}", p_args[:])
-		if entry.is_directory {
+		file_path := format.to_string("changelog.d/{}", entry.name, allocator = memory.arena_allocator(arena))
+		if entry.is_dir {
 			fault(&state, file_path, 1, "a fragment must be a regular file")
 			continue
 		}
@@ -86,8 +84,8 @@ fragment_name_check :: proc(state: ^Check_State, file_path: string, name: string
 	}
 	subject := name[prefix_size:len(name) - len(".md")]
 	if len(subject) > SUBJECT_SIZE_MAX {
-		args := [2]format.Value{format.value(len(subject)), format.value(SUBJECT_SIZE_MAX)}
-		if msg, ok := format.format_arena(state.arena, "the subject has {} bytes; the limit is {}", args[:]); ok {
+		msg := format.to_string("the subject has {} bytes; the limit is {}", len(subject), SUBJECT_SIZE_MAX, allocator = memory.arena_allocator(state.arena))
+		if len(msg) > 0 {
 			fault(state, file_path, 1, msg)
 		}
 	}
@@ -180,8 +178,8 @@ roadmap_check :: proc(state: ^Check_State, file_path: string, text: string) {
 		}
 	}
 	if next < ROADMAP_SECTIONS_REQUIRED {
-		args := [1]format.Value{format.value(ROADMAP_SECTIONS[next])}
-		if msg, ok := format.format_arena(state.arena, "the section {} is missing", args[:]); ok {
+		msg := format.to_string("the section {} is missing", ROADMAP_SECTIONS[next], allocator = memory.arena_allocator(state.arena))
+		if len(msg) > 0 {
 			fault(state, file_path, len(lines), msg)
 		}
 	}

@@ -294,18 +294,18 @@ let r = { for { k, v, keep } in items if keep: k = v * scale } in
 	testing.expect(t, lres.ok && evaluator.value_integer(lres.value) == 7, "comp lazy failed")
 
 	// Large comprehension (> 16 fields) builds a Slice_Hash_Index on the resulting shape.
-	lb := strings.builder_make(arena)
-	_ = strings.builder_append_string(&lb, "let r = { for k in [")
+	lb := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&lb, "let r = { for k in [")
 	for i in 0 ..< 24 {
 		if i > 0 {
-			_ = strings.builder_append_string(&lb, ", ")
+			_, _ = strings.builder_write_string(&lb, ", ")
 		}
-		_ = strings.builder_append_string(&lb, "\"f")
+		_, _ = strings.builder_write_string(&lb, "\"f")
 		builder_append_padded_int(&lb, i, 2)
-		_ = strings.builder_append_string(&lb, "\"")
+		_, _ = strings.builder_write_string(&lb, "\"")
 	}
-	_ = strings.builder_append_string(&lb, "]: k = len(k) } in r.f23")
-	large_src := strings.builder_to_string(&lb)
+	_, _ = strings.builder_write_string(&lb, "]: k = len(k) } in r.f23")
+	large_src := strings.to_string(&lb)
 	prof: evaluator.Evaluation_Profile
 	large_res := evaluator.declaration_evaluate(ws, large_src, "", {profile = &prof})
 	testing.expect(t, large_res.ok && evaluator.value_integer(large_res.value) == 3, "large comp failed")

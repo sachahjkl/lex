@@ -84,11 +84,12 @@ Builtin_Doc :: struct {
 Page_Anchor_Set :: struct {
 	rel:  string,
 	text: string,
-	ids:  collections.Hash_Map(string, bool),
+	ids:  collections.Map(string, bool),
 }
 
 site :: proc(arena: ^memory.Arena) -> bool {
-	if os.path_exists(SITE_OUTPUT) {
+	alloc := memory.arena_allocator(arena)
+	if os.exists(SITE_OUTPUT) {
 		if !remove_tree(SITE_OUTPUT) {
 			write_stderr("lextool: cannot clean build/site\n")
 			return false
@@ -98,13 +99,13 @@ site :: proc(arena: ^memory.Arena) -> bool {
 	// 1. Copy static assets and shared logo/wordmark SVGs, plus CNAME.
 	if !site_copy_assets(arena, SITE_SOURCE, SITE_OUTPUT) do return false
 	for p in SITE_SHARED {
-		dst, j_ok := path.join(arena, SITE_OUTPUT, path.base_name(p))
-		if !j_ok do return false
+		dst := path.join(SITE_OUTPUT, path.base_name(p), allocator = alloc)
+		if len(dst) == 0 do return false
 		if !copy_raw(arena, p, dst) do return false
 	}
-	cname_path, cp_ok := path.join(arena, SITE_OUTPUT, "CNAME")
-	if !cp_ok do return false
-	if !os.write_entire_file(cname_path, transmute([]u8)string(SITE_DOMAIN + "\n")) {
+	cname_path := path.join(SITE_OUTPUT, "CNAME", allocator = alloc)
+	if len(cname_path) == 0 do return false
+	if os.write_entire_file(cname_path, transmute([]u8)string(SITE_DOMAIN + "\n")) != .None {
 		write_stderr("lextool: cannot write CNAME\n")
 		return false
 	}
@@ -221,22 +222,21 @@ site :: proc(arena: ^memory.Arena) -> bool {
 	commit_sha := site_read_git_commit(arena)
 	for spec in pages {
 		rendered := site_render_framed_page(arena, spec, nav_sections[:], commit_sha)
-		out_path, op_ok := path.join(arena, SITE_OUTPUT, spec.path)
-		if !op_ok do return false
+		out_path := path.join(SITE_OUTPUT, spec.path, allocator = alloc)
+		if len(out_path) == 0 do return false
 		if !make_directory_all(path.parent(out_path)) {
 			write_stderr("lextool: cannot create page directory\n")
 			return false
 		}
-		if !os.write_entire_file(out_path, transmute([]u8)rendered) {
-			args := [1]format.Value{format.value(out_path)}
-			write_stderr_fmt(arena, "lextool: cannot write {}\n", args[:])
+		if os.write_entire_file(out_path, transmute([]u8)rendered) != .None {
+			write_stderr_fmt("lextool: cannot write {}\n", out_path)
 			return false
 		}
 	}
 
 	// 4. Write search-index.json.
-	search_entries := collections.array_make(arena, Site_Search_Entry)
-	_ = collections.array_append(&search_entries, Site_Search_Entry{
+	search_entries := collections.array_make(Site_Search_Entry, 0, alloc)
+	_ = collections.append(&search_entries, Site_Search_Entry{
 		label   = "SKILL.md (For agents)",
 		name    = "SKILL.md",
 		section = "agents",
@@ -246,7 +246,7 @@ site :: proc(arena: ^memory.Arena) -> bool {
 	})
 	for ns in nav_sections {
 		clean_path := ns.path[:len(ns.path) - len("index.html")] if strings.has_suffix(ns.path, "/index.html") else ns.path
-		_ = collections.array_append(&search_entries, Site_Search_Entry{
+		_ = collections.append(&search_entries, Site_Search_Entry{
 			label   = ns.title,
 			name    = ns.title,
 			section = clean_path,
@@ -255,11 +255,9 @@ site :: proc(arena: ^memory.Arena) -> bool {
 		})
 		for h in ns.headings {
 			if h.level == 2 {
-				l_args := [2]format.Value{format.value(ns.title), format.value(h.title)}
-				lbl, _ := format.format_arena(arena, "{}: {}", l_args[:])
-				p_args := [2]format.Value{format.value(clean_path), format.value(h.id)}
-				hp, _ := format.format_arena(arena, "{}#{}", p_args[:])
-				_ = collections.array_append(&search_entries, Site_Search_Entry{
+				lbl := format.to_string("{}: {}", ns.title, h.title, allocator = alloc)
+				hp := format.to_string("{}#{}", clean_path, h.id, allocator = alloc)
+				_ = collections.append(&search_entries, Site_Search_Entry{
 					label   = lbl,
 					name    = h.title,
 					section = clean_path,
@@ -298,9 +296,8 @@ site :: proc(arena: ^memory.Arena) -> bool {
 		{"trace", "trace(msg, value)", "Record a bounded trace message without ambient I/O.", "fn-trace"},
 	}
 	for bi in builtins {
-		p_args := [1]format.Value{format.value(bi.anchor)}
-		hp, _ := format.format_arena(arena, "stdlib/#{}", p_args[:])
-		_ = collections.array_append(&search_entries, Site_Search_Entry{
+		hp := format.to_string("stdlib/#{}", bi.anchor, allocator = alloc)
+		_ = collections.append(&search_entries, Site_Search_Entry{
 			label     = bi.name,
 			name      = bi.name,
 			section   = "stdlib",
@@ -311,10 +308,10 @@ site :: proc(arena: ^memory.Arena) -> bool {
 		})
 	}
 
-	search_json := encode_search_index_json(arena, collections.array_slice(&search_entries))
-	search_path, sp_ok := path.join(arena, SITE_OUTPUT, "search-index.json")
-	if !sp_ok do return false
-	if !os.write_entire_file(search_path, transmute([]u8)search_json) {
+	search_json := encode_search_index_json(arena, collections.to_slice(&search_entries))
+	search_path := path.join(SITE_OUTPUT, "search-index.json", allocator = alloc)
+	if len(search_path) == 0 do return false
+	if os.write_entire_file(search_path, transmute([]u8)search_json) != .None {
 		write_stderr("lextool: cannot write search-index.json\n")
 		return false
 	}
@@ -324,58 +321,57 @@ site :: proc(arena: ^memory.Arena) -> bool {
 	if !site_verify_skill(arena, SITE_OUTPUT) do return false
 	if !docs_verify(arena) do return false
 
-	out_args := [1]format.Value{format.value(SITE_OUTPUT)}
-	write_stdout_fmt(arena, "lextool: site built in {}\n", out_args[:])
+	write_stdout_fmt("lextool: site built in {}\n", SITE_OUTPUT)
 	return true
 }
 
 @(private = "file")
 encode_search_index_json :: proc(arena: ^memory.Arena, entries: []Site_Search_Entry) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_byte(&b, '[')
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.builder_write_byte(&b, '[')
 	for entry, idx in entries {
 		if idx > 0 {
-			_ = strings.builder_append_byte(&b, ',')
+			_ = strings.builder_write_byte(&b, ',')
 		}
-		_ = strings.builder_append_string(&b, "{\"label\":")
+		_, _ = strings.builder_write_string(&b, "{\"label\":")
 		driver.json_string_write(&b, entry.label)
-		_ = strings.builder_append_string(&b, ",\"name\":")
+		_, _ = strings.builder_write_string(&b, ",\"name\":")
 		driver.json_string_write(&b, entry.name)
-		_ = strings.builder_append_string(&b, ",\"section\":")
+		_, _ = strings.builder_write_string(&b, ",\"section\":")
 		driver.json_string_write(&b, entry.section)
-		_ = strings.builder_append_string(&b, ",\"kind\":")
+		_, _ = strings.builder_write_string(&b, ",\"kind\":")
 		driver.json_string_write(&b, entry.kind)
-		_ = strings.builder_append_string(&b, ",\"signature\":")
+		_, _ = strings.builder_write_string(&b, ",\"signature\":")
 		driver.json_string_write(&b, entry.signature)
-		_ = strings.builder_append_string(&b, ",\"doc\":")
+		_, _ = strings.builder_write_string(&b, ",\"doc\":")
 		driver.json_string_write(&b, entry.doc)
-		_ = strings.builder_append_string(&b, ",\"path\":")
+		_, _ = strings.builder_write_string(&b, ",\"path\":")
 		driver.json_string_write(&b, entry.path)
-		_ = strings.builder_append_byte(&b, '}')
+		_ = strings.builder_write_byte(&b, '}')
 	}
-	_ = strings.builder_append_byte(&b, ']')
-	return strings.builder_to_string(&b)
+	_ = strings.builder_write_byte(&b, ']')
+	return strings.to_string(&b)
 }
 
 // ---- HTML helpers and real Lex lexer-backed syntax highlighting ----
 
 html_escape :: proc(arena: ^memory.Arena, text: string) -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	for i := 0; i < len(text); i += 1 {
 		switch text[i] {
 		case '&':
-			_ = strings.builder_append_string(&b, "&amp;")
+			_, _ = strings.builder_write_string(&b, "&amp;")
 		case '<':
-			_ = strings.builder_append_string(&b, "&lt;")
+			_, _ = strings.builder_write_string(&b, "&lt;")
 		case '>':
-			_ = strings.builder_append_string(&b, "&gt;")
+			_, _ = strings.builder_write_string(&b, "&gt;")
 		case '"':
-			_ = strings.builder_append_string(&b, "&quot;")
+			_, _ = strings.builder_write_string(&b, "&quot;")
 		case:
-			_ = strings.builder_append_byte(&b, text[i])
+			_ = strings.builder_write_byte(&b, text[i])
 		}
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 html_unescape :: proc(arena: ^memory.Arena, text: string) -> string {
@@ -406,7 +402,7 @@ html_extract_meta_desc :: proc(arena: ^memory.Arena, text: string) -> string {
 }
 
 html_strip_tags :: proc(arena: ^memory.Arena, text: string) -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	in_tag := false
 	for i := 0; i < len(text); i += 1 {
 		c := text[i]
@@ -415,10 +411,10 @@ html_strip_tags :: proc(arena: ^memory.Arena, text: string) -> string {
 		} else if c == '>' {
 			in_tag = false
 		} else if !in_tag {
-			_ = strings.builder_append_byte(&b, c)
+			_ = strings.builder_write_byte(&b, c)
 		}
 	}
-	return html_unescape(arena, strings.trim_space(strings.builder_to_string(&b)))
+	return html_unescape(arena, strings.trim_space(strings.to_string(&b)))
 }
 
 lex_token_hint :: proc "contextless" (tok: string) -> string {
@@ -542,14 +538,12 @@ lex_kind_anchor :: proc "contextless" (w: string) -> string {
 }
 
 lex_relative_href :: proc(arena: ^memory.Arena, from_page: string, target_page: string, anchor: string) -> string {
+	alloc := memory.arena_allocator(arena)
 	if from_page == target_page && len(anchor) > 0 {
-		args := [1]format.Value{format.value(anchor)}
-		res, _ := format.format_arena(arena, "#{}", args[:])
-		return res
+		return format.to_string("#{}", anchor, allocator = alloc)
 	}
 	if len(anchor) > 0 {
-		t_args := [2]format.Value{format.value(target_page), format.value(anchor)}
-		joined, _ := format.format_arena(arena, "{}#{}", t_args[:])
+		joined := format.to_string("{}#{}", target_page, anchor, allocator = alloc)
 		return site_href(arena, from_page, joined)
 	}
 	return site_href(arena, from_page, target_page)
@@ -573,8 +567,8 @@ lex_token_href :: proc(arena: ^memory.Arena, from_page: string, raw: string, is_
 }
 
 lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: string = "") -> string {
-	b := strings.builder_make(arena)
-	seen_hints := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	seen_hints := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
 	pos := 0
 	prev_was_number := false
 	for pos < len(source) {
@@ -582,28 +576,28 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: st
 			if source[pos] == '\n' {
 				prev_was_number = false
 			}
-			_ = strings.builder_append_byte(&b, source[pos])
+			_ = strings.builder_write_byte(&b, source[pos])
 			pos += 1
 			continue
 		}
 		if language.comment_starts(source, pos) {
 			end := language.comment_end(source, pos)
-			_ = strings.builder_append_string(&b, "<span class=\"tok-cm\">")
-			_ = strings.builder_append_string(&b, html_escape(arena, source[pos:end]))
-			_ = strings.builder_append_string(&b, "</span>")
+			_, _ = strings.builder_write_string(&b, "<span class=\"tok-cm\">")
+			_, _ = strings.builder_write_string(&b, html_escape(arena, source[pos:end]))
+			_, _ = strings.builder_write_string(&b, "</span>")
 			pos = end
 			prev_was_number = false
 			continue
 		}
 		tok := language.token_next(source, pos)
 		if tok.kind == .None || tok.end <= pos {
-			_ = strings.builder_append_string(&b, html_escape(arena, source[pos:pos + 1]))
+			_, _ = strings.builder_write_string(&b, html_escape(arena, source[pos:pos + 1]))
 			pos += 1
 			prev_was_number = false
 			continue
 		}
 		if tok.start > pos {
-			_ = strings.builder_append_string(&b, html_escape(arena, source[pos:tok.start]))
+			_, _ = strings.builder_write_string(&b, html_escape(arena, source[pos:tok.start]))
 		}
 		tok_end := tok.end
 		if tok.kind == .Operator && tok_end < len(source) {
@@ -661,40 +655,40 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: st
 			href = lex_token_href(arena, from_page, raw, is_unit_tok)
 		}
 		if len(href) != 0 {
-			_ = strings.builder_append_string(&b, "<a class=\"tok-link ")
-			_ = strings.builder_append_string(&b, cls)
-			_ = strings.builder_append_string(&b, "\" href=\"")
-			_ = strings.builder_append_string(&b, html_escape(arena, href))
-			_ = strings.builder_append_byte(&b, '"')
+			_, _ = strings.builder_write_string(&b, "<a class=\"tok-link ")
+			_, _ = strings.builder_write_string(&b, cls)
+			_, _ = strings.builder_write_string(&b, "\" href=\"")
+			_, _ = strings.builder_write_string(&b, html_escape(arena, href))
+			_ = strings.builder_write_byte(&b, '"')
 			if len(hint) != 0 {
-				_ = strings.builder_append_string(&b, " data-hint=\"")
-				_ = strings.builder_append_string(&b, html_escape(arena, hint))
-				_ = strings.builder_append_byte(&b, '"')
+				_, _ = strings.builder_write_string(&b, " data-hint=\"")
+				_, _ = strings.builder_write_string(&b, html_escape(arena, hint))
+				_ = strings.builder_write_byte(&b, '"')
 			}
-			_ = strings.builder_append_byte(&b, '>')
-			_ = strings.builder_append_string(&b, html_escape(arena, raw))
-			_ = strings.builder_append_string(&b, "</a>")
+			_ = strings.builder_write_byte(&b, '>')
+			_, _ = strings.builder_write_string(&b, html_escape(arena, raw))
+			_, _ = strings.builder_write_string(&b, "</a>")
 		} else if len(cls) != 0 && len(hint) != 0 {
-			_ = strings.builder_append_string(&b, "<span class=\"")
-			_ = strings.builder_append_string(&b, cls)
-			_ = strings.builder_append_string(&b, "\" data-hint=\"")
-			_ = strings.builder_append_string(&b, html_escape(arena, hint))
-			_ = strings.builder_append_string(&b, "\">")
-			_ = strings.builder_append_string(&b, html_escape(arena, raw))
-			_ = strings.builder_append_string(&b, "</span>")
+			_, _ = strings.builder_write_string(&b, "<span class=\"")
+			_, _ = strings.builder_write_string(&b, cls)
+			_, _ = strings.builder_write_string(&b, "\" data-hint=\"")
+			_, _ = strings.builder_write_string(&b, html_escape(arena, hint))
+			_, _ = strings.builder_write_string(&b, "\">")
+			_, _ = strings.builder_write_string(&b, html_escape(arena, raw))
+			_, _ = strings.builder_write_string(&b, "</span>")
 		} else if len(cls) != 0 {
-			_ = strings.builder_append_string(&b, "<span class=\"")
-			_ = strings.builder_append_string(&b, cls)
-			_ = strings.builder_append_string(&b, "\">")
-			_ = strings.builder_append_string(&b, html_escape(arena, raw))
-			_ = strings.builder_append_string(&b, "</span>")
+			_, _ = strings.builder_write_string(&b, "<span class=\"")
+			_, _ = strings.builder_write_string(&b, cls)
+			_, _ = strings.builder_write_string(&b, "\">")
+			_, _ = strings.builder_write_string(&b, html_escape(arena, raw))
+			_, _ = strings.builder_write_string(&b, "</span>")
 		} else {
-			_ = strings.builder_append_string(&b, html_escape(arena, raw))
+			_, _ = strings.builder_write_string(&b, html_escape(arena, raw))
 		}
 		prev_was_number = tok.kind == .Number
 		pos = tok_end
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 lex_prose_code_target :: proc "contextless" (code: string, from_page: string, cur_row_id: string) -> (target_page: string, anchor: string) {
@@ -743,7 +737,7 @@ lex_prose_code_target :: proc "contextless" (code: string, from_page: string, cu
 // Autolinks inline `<code>...</code>` references in doc prose while skipping
 // `<pre>`, existing `<a>` elements, headings, and self-defining table rows.
 site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: string) -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	pre_depth := 0
 	a_depth := 0
 	heading_depth := 0
@@ -752,16 +746,16 @@ site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: 
 	for at < len(html) {
 		lt_rel := strings.index_byte(html[at:], '<')
 		if lt_rel < 0 {
-			_ = strings.builder_append_string(&b, html[at:])
+			_, _ = strings.builder_write_string(&b, html[at:])
 			break
 		}
 		if lt_rel > 0 {
-			_ = strings.builder_append_string(&b, html[at:at + lt_rel])
+			_, _ = strings.builder_write_string(&b, html[at:at + lt_rel])
 			at += lt_rel
 		}
 		gt_rel := strings.index_byte(html[at:], '>')
 		if gt_rel < 0 {
-			_ = strings.builder_append_string(&b, html[at:])
+			_, _ = strings.builder_write_string(&b, html[at:])
 			break
 		}
 		tag := html[at:at + gt_rel + 1]
@@ -796,11 +790,11 @@ site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: 
 					target_page, anchor := lex_prose_code_target(plain, from_page, cur_row_id)
 					if len(target_page) > 0 {
 						href := lex_relative_href(arena, from_page, target_page, anchor)
-						_ = strings.builder_append_string(&b, "<a class=\"doc-ref-link\" href=\"")
-						_ = strings.builder_append_string(&b, html_escape(arena, href))
-						_ = strings.builder_append_string(&b, "\"><code>")
-						_ = strings.builder_append_string(&b, inner_raw)
-						_ = strings.builder_append_string(&b, "</code></a>")
+						_, _ = strings.builder_write_string(&b, "<a class=\"doc-ref-link\" href=\"")
+						_, _ = strings.builder_write_string(&b, html_escape(arena, href))
+						_, _ = strings.builder_write_string(&b, "\"><code>")
+						_, _ = strings.builder_write_string(&b, inner_raw)
+						_, _ = strings.builder_write_string(&b, "</code></a>")
 						at = inner_start + close_rel + len("</code>")
 						continue
 					}
@@ -808,17 +802,16 @@ site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: 
 			}
 		}
 
-		_ = strings.builder_append_string(&b, tag)
+		_, _ = strings.builder_write_string(&b, tag)
 		at += gt_rel + 1
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 extract_attr_local :: proc(arena: ^memory.Arena, tag_attrs: string, attr_name: string) -> (val: string, found: bool) {
-	needle_args := [1]format.Value{format.value(attr_name)}
-	needle, ok := format.format_arena(arena, "{}=\"", needle_args[:])
-	if !ok do return "", false
+	needle := format.to_string("{}=\"", attr_name, allocator = memory.arena_allocator(arena))
+	if len(needle) == 0 do return "", false
 	pos := strings.index_string(tag_attrs, needle)
 	if pos < 0 do return "", false
 	s := pos + len(needle)
@@ -828,39 +821,39 @@ extract_attr_local :: proc(arena: ^memory.Arena, tag_attrs: string, attr_name: s
 }
 
 site_highlight_body :: proc(arena: ^memory.Arena, body: string, from_page: string = "") -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	at := 0
 	for at < len(body) {
 		rel := strings.index_string(body[at:], "<pre class=\"lex\"")
 		if rel < 0 {
-			_ = strings.builder_append_string(&b, body[at:])
+			_, _ = strings.builder_write_string(&b, body[at:])
 			break
 		}
 		pre_start := at + rel
-		_ = strings.builder_append_string(&b, body[at:pre_start])
+		_, _ = strings.builder_write_string(&b, body[at:pre_start])
 		gt := strings.index_byte(body[pre_start:], '>')
 		if gt < 0 {
-			_ = strings.builder_append_string(&b, body[pre_start:])
+			_, _ = strings.builder_write_string(&b, body[pre_start:])
 			break
 		}
 		attrs := body[pre_start:pre_start + gt]
 		code_open := strings.index_string(body[pre_start + gt:], "<code>")
 		if code_open < 0 {
-			_ = strings.builder_append_string(&b, body[pre_start:pre_start + gt + 1])
+			_, _ = strings.builder_write_string(&b, body[pre_start:pre_start + gt + 1])
 			at = pre_start + gt + 1
 			continue
 		}
 		code_start := pre_start + gt + code_open + len("<code>")
 		code_end_rel := strings.index_string(body[code_start:], "</code></pre>")
 		if code_end_rel < 0 {
-			_ = strings.builder_append_string(&b, body[pre_start:])
+			_, _ = strings.builder_write_string(&b, body[pre_start:])
 			break
 		}
 		code := html_unescape(arena, body[code_start:code_start + code_end_rel])
 		highlighted := lex_highlight_source(arena, code, from_page)
-		_ = strings.builder_append_string(&b, "<pre class=\"lex\"><code>")
-		_ = strings.builder_append_string(&b, highlighted)
-		_ = strings.builder_append_string(&b, "</code></pre>")
+		_, _ = strings.builder_write_string(&b, "<pre class=\"lex\"><code>")
+		_, _ = strings.builder_write_string(&b, highlighted)
+		_, _ = strings.builder_write_string(&b, "</code></pre>")
 
 		inline_out := true
 		if inline_val, has_inline := extract_attr_local(arena, attrs, "data-inline-out"); has_inline && inline_val == "false" {
@@ -868,25 +861,24 @@ site_highlight_body :: proc(arena: ^memory.Arena, body: string, from_page: strin
 		}
 		if inline_out {
 			if exp, has_exp := extract_attr_local(arena, attrs, "data-expect"); has_exp {
-				_ = strings.builder_append_string(&b, "\n<div class=\"eval-out\"><span class=\"eval-out-label\">=&gt;</span><code>")
-				_ = strings.builder_append_string(&b, html_escape(arena, exp))
-				_ = strings.builder_append_string(&b, "</code></div>")
+				_, _ = strings.builder_write_string(&b, "\n<div class=\"eval-out\"><span class=\"eval-out-label\">=&gt;</span><code>")
+				_, _ = strings.builder_write_string(&b, html_escape(arena, exp))
+				_, _ = strings.builder_write_string(&b, "</code></div>")
 			} else if exp_json, has_json := extract_attr_local(arena, attrs, "data-expect-json"); has_json {
-				_ = strings.builder_append_string(&b, "\n<div class=\"eval-out\"><span class=\"eval-out-label\">json =&gt;</span><code>")
-				_ = strings.builder_append_string(&b, html_escape(arena, exp_json))
-				_ = strings.builder_append_string(&b, "</code></div>")
+				_, _ = strings.builder_write_string(&b, "\n<div class=\"eval-out\"><span class=\"eval-out-label\">json =&gt;</span><code>")
+				_, _ = strings.builder_write_string(&b, html_escape(arena, exp_json))
+				_, _ = strings.builder_write_string(&b, "</code></div>")
 			}
 		}
 		at = code_start + code_end_rel + len("</code></pre>")
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 site_read_source_page :: proc(arena: ^memory.Arena, file_path: string, page_path: string, extract_headings: bool) -> (page: Source_Page, ok: bool) {
-	raw, read_ok := os.read_entire_file(arena, file_path)
-	if !read_ok {
-		args := [1]format.Value{format.value(file_path)}
-		write_stderr_fmt(arena, "lextool: cannot read {}\n", args[:])
+	raw, read_err := os.read_entire_file(file_path, memory.arena_allocator(arena))
+	if read_err != .None {
+		write_stderr_fmt("lextool: cannot read {}\n", file_path)
 		return {}, false
 	}
 	text := transmute(string)raw
@@ -894,8 +886,7 @@ site_read_source_page :: proc(arena: ^memory.Arena, file_path: string, page_path
 	page.description = html_extract_meta_desc(arena, text)
 	body := html_extract_tag(text, "<main>", "</main>")
 	if len(body) == 0 {
-		args := [1]format.Value{format.value(file_path)}
-		write_stderr_fmt(arena, "lextool: {} has no <main>...</main>\n", args[:])
+		write_stderr_fmt("lextool: {} has no <main>...</main>\n", file_path)
 		return {}, false
 	}
 	body = site_autolink_prose_code(arena, body, page_path)
@@ -907,23 +898,23 @@ site_read_source_page :: proc(arena: ^memory.Arena, file_path: string, page_path
 	return page, true
 }
 
-heading_slug :: proc(arena: ^memory.Arena, title: string, seen: ^collections.Hash_Map(string, int)) -> string {
-	b := strings.builder_make(arena)
+heading_slug :: proc(arena: ^memory.Arena, title: string, seen: ^collections.Map(string, int)) -> string {
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	prev_dash := true
 	for i := 0; i < len(title); i += 1 {
 		c := title[i]
 		if c >= 'A' && c <= 'Z' {
-			_ = strings.builder_append_byte(&b, c + 32)
+			_ = strings.builder_write_byte(&b, c + 32)
 			prev_dash = false
 		} else if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-			_ = strings.builder_append_byte(&b, c)
+			_ = strings.builder_write_byte(&b, c)
 			prev_dash = false
 		} else if !prev_dash {
-			_ = strings.builder_append_byte(&b, '-')
+			_ = strings.builder_write_byte(&b, '-')
 			prev_dash = true
 		}
 	}
-	base := trim_right_byte(strings.builder_to_string(&b), '-')
+	base := trim_right_byte(strings.to_string(&b), '-')
 	if len(base) == 0 {
 		base = "section"
 	}
@@ -933,15 +924,14 @@ heading_slug :: proc(arena: ^memory.Arena, title: string, seen: ^collections.Has
 	if count == 0 {
 		return base
 	}
-	args := [2]format.Value{format.value(base), format.value(count + 1)}
-	res, _ := format.format_arena(arena, "{}-{}", args[:])
-	return res
+	return format.to_string("{}-{}", base, count + 1, allocator = memory.arena_allocator(arena))
 }
 
 site_process_headings :: proc(arena: ^memory.Arena, html: string) -> (rewritten: string, headings: []Page_Heading) {
-	b := strings.builder_make(arena)
-	out := collections.array_make(arena, Page_Heading)
-	seen := collections.map_make(arena, string, int, collections.hash_string, collections.equal_string)
+	alloc := memory.arena_allocator(arena)
+	b := strings.builder_make(0, alloc)
+	out := collections.array_make(Page_Heading, 0, alloc)
+	seen := collections.map_make(string, int, 0, alloc)
 	at := 0
 	for at < len(html) {
 		rel2 := strings.index_string(html[at:], "<h2")
@@ -956,26 +946,26 @@ site_process_headings :: proc(arena: ^memory.Arena, html: string) -> (rewritten:
 			level = 3
 		}
 		if rel < 0 {
-			_ = strings.builder_append_string(&b, html[at:])
+			_, _ = strings.builder_write_string(&b, html[at:])
 			break
 		}
 		start := at + rel
 		after_tag := start + 3
 		if after_tag >= len(html) || (html[after_tag] != '>' && html[after_tag] != ' ') {
-			_ = strings.builder_append_string(&b, html[at:after_tag])
+			_, _ = strings.builder_write_string(&b, html[at:after_tag])
 			at = after_tag
 			continue
 		}
 		gt_rel := strings.index_byte(html[after_tag:], '>')
 		if gt_rel < 0 {
-			_ = strings.builder_append_string(&b, html[at:])
+			_, _ = strings.builder_write_string(&b, html[at:])
 			break
 		}
 		tag_end := after_tag + gt_rel
 		close_tag := "</h2>" if level == 2 else "</h3>"
 		close_rel := strings.index_string(html[tag_end + 1:], close_tag)
 		if close_rel < 0 {
-			_ = strings.builder_append_string(&b, html[at:])
+			_, _ = strings.builder_write_string(&b, html[at:])
 			break
 		}
 		inner_start := tag_end + 1
@@ -993,28 +983,28 @@ site_process_headings :: proc(arena: ^memory.Arena, html: string) -> (rewritten:
 				id = attrs[id_s:id_s + id_e]
 			}
 		}
-		_ = strings.builder_append_string(&b, html[at:start])
+		_, _ = strings.builder_write_string(&b, html[at:start])
 		if len(id) == 0 {
 			id = heading_slug(arena, title, &seen)
-			_ = strings.builder_append_string(&b, "<h")
-			_ = strings.builder_append_int(&b, i64(level))
-			_ = strings.builder_append_string(&b, " id=\"")
-			_ = strings.builder_append_string(&b, id)
-			_ = strings.builder_append_byte(&b, '"')
-			_ = strings.builder_append_string(&b, attrs)
-			_ = strings.builder_append_byte(&b, '>')
-			_ = strings.builder_append_string(&b, inner)
-			_ = strings.builder_append_string(&b, close_tag)
+			_, _ = strings.builder_write_string(&b, "<h")
+			_, _ = strings.builder_write_i64(&b, i64(level))
+			_, _ = strings.builder_write_string(&b, " id=\"")
+			_, _ = strings.builder_write_string(&b, id)
+			_ = strings.builder_write_byte(&b, '"')
+			_, _ = strings.builder_write_string(&b, attrs)
+			_ = strings.builder_write_byte(&b, '>')
+			_, _ = strings.builder_write_string(&b, inner)
+			_, _ = strings.builder_write_string(&b, close_tag)
 		} else {
 			prev_count, found := collections.map_get(&seen, id)
 			if !found do prev_count = 0
 			_ = collections.map_set(&seen, id, prev_count + 1)
-			_ = strings.builder_append_string(&b, html[start:inner_end + len(close_tag)])
+			_, _ = strings.builder_write_string(&b, html[start:inner_end + len(close_tag)])
 		}
-		_ = collections.array_append(&out, Page_Heading{level = level, id = id, title = title})
+		_ = collections.append(&out, Page_Heading{level = level, id = id, title = title})
 		at = inner_end + len(close_tag)
 	}
-	return strings.builder_to_string(&b), collections.array_slice(&out)
+	return strings.to_string(&b), collections.to_slice(&out)
 }
 
 site_root_prefix :: proc(arena: ^memory.Arena, from_page: string) -> string {
@@ -1022,14 +1012,15 @@ site_root_prefix :: proc(arena: ^memory.Arena, from_page: string) -> string {
 	if depth == 0 {
 		return "./"
 	}
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	for _ in 0 ..< depth {
-		_ = strings.builder_append_string(&b, "../")
+		_, _ = strings.builder_write_string(&b, "../")
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 site_href :: proc(arena: ^memory.Arena, from_page: string, target: string) -> string {
+	alloc := memory.arena_allocator(arena)
 	root := site_root_prefix(arena, from_page)
 	clean := target
 	anchor := ""
@@ -1039,107 +1030,96 @@ site_href :: proc(arena: ^memory.Arena, from_page: string, target: string) -> st
 		anchor = target[hash_idx:]
 	}
 	if clean == "index.html" {
-		args := [2]format.Value{format.value(root), format.value(anchor)}
-		res, _ := format.format_arena(arena, "{}{}", args[:])
-		return res
+		return format.to_string("{}{}", root, anchor, allocator = alloc)
 	}
 	if strings.has_suffix(clean, "/index.html") {
 		dir := clean[:len(clean) - len("index.html")]
-		args := [3]format.Value{format.value(root), format.value(dir), format.value(anchor)}
-		res, _ := format.format_arena(arena, "{}{}{}", args[:])
-		return res
+		return format.to_string("{}{}{}", root, dir, anchor, allocator = alloc)
 	}
-	args := [3]format.Value{format.value(root), format.value(clean), format.value(anchor)}
-	res, _ := format.format_arena(arena, "{}{}{}", args[:])
-	return res
+	return format.to_string("{}{}{}", root, clean, anchor, allocator = alloc)
 }
 
 site_canonical_url :: proc(arena: ^memory.Arena, page_path: string) -> string {
+	alloc := memory.arena_allocator(arena)
 	if page_path == "index.html" {
 		return SITE_CANONICAL_BASE + "/"
 	}
 	if strings.has_suffix(page_path, "/index.html") {
-		args := [2]format.Value{format.value(SITE_CANONICAL_BASE), format.value(page_path[:len(page_path) - len("index.html")])}
-		res, _ := format.format_arena(arena, "{}/{}", args[:])
-		return res
+		return format.to_string("{}/{}", SITE_CANONICAL_BASE, page_path[:len(page_path) - len("index.html")], allocator = alloc)
 	}
-	args := [2]format.Value{format.value(SITE_CANONICAL_BASE), format.value(page_path)}
-	res, _ := format.format_arena(arena, "{}/{}", args[:])
-	return res
+	return format.to_string("{}/{}", SITE_CANONICAL_BASE, page_path, allocator = alloc)
 }
 
 site_render_tree :: proc(arena: ^memory.Arena, from_page: string, sections: []Site_Nav_Section) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "<nav class=\"tree\" aria-label=\"Documentation\">\n<ul class=\"tree-sections\">\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "<nav class=\"tree\" aria-label=\"Documentation\">\n<ul class=\"tree-sections\">\n")
 	for sec, idx in sections {
 		cur := " aria-current=\"page\"" if from_page == sec.path else ""
-		_ = strings.builder_append_string(&b, "<li>\n<a href=\"")
-		_ = strings.builder_append_string(&b, site_href(arena, from_page, sec.path))
-		_ = strings.builder_append_byte(&b, '"')
-		_ = strings.builder_append_string(&b, cur)
-		_ = strings.builder_append_string(&b, "><span><span class=\"tree-sec-num\">&sect;")
-		_ = strings.builder_append_int(&b, i64(idx + 1))
-		_ = strings.builder_append_string(&b, "</span> ")
-		_ = strings.builder_append_string(&b, html_escape(arena, sec.title))
-		_ = strings.builder_append_string(&b, "</span></a>\n")
+		_, _ = strings.builder_write_string(&b, "<li>\n<a href=\"")
+		_, _ = strings.builder_write_string(&b, site_href(arena, from_page, sec.path))
+		_ = strings.builder_write_byte(&b, '"')
+		_, _ = strings.builder_write_string(&b, cur)
+		_, _ = strings.builder_write_string(&b, "><span><span class=\"tree-sec-num\">&sect;")
+		_, _ = strings.builder_write_i64(&b, i64(idx + 1))
+		_, _ = strings.builder_write_string(&b, "</span> ")
+		_, _ = strings.builder_write_string(&b, html_escape(arena, sec.title))
+		_, _ = strings.builder_write_string(&b, "</span></a>\n")
 		if len(sec.headings) > 0 {
-			_ = strings.builder_append_string(&b, "<ul class=\"tree-lines\">\n")
+			_, _ = strings.builder_write_string(&b, "<ul class=\"tree-lines\">\n")
 			for h in sec.headings {
 				if h.level != 2 do continue
 				href: string
 				if from_page == sec.path {
-					ha := [1]format.Value{format.value(h.id)}
-					href, _ = format.format_arena(arena, "#{}", ha[:])
+					href = format.to_string("#{}", h.id, allocator = memory.arena_allocator(arena))
 				} else {
-					ha := [2]format.Value{format.value(sec.path), format.value(h.id)}
-					target_with_id, _ := format.format_arena(arena, "{}#{}", ha[:])
+					target_with_id := format.to_string("{}#{}", sec.path, h.id, allocator = memory.arena_allocator(arena))
 					href = site_href(arena, from_page, target_with_id)
 				}
-				_ = strings.builder_append_string(&b, "<li><a href=\"")
-				_ = strings.builder_append_string(&b, href)
-				_ = strings.builder_append_string(&b, "\">")
-				_ = strings.builder_append_string(&b, html_escape(arena, h.title))
-				_ = strings.builder_append_string(&b, "</a></li>\n")
+				_, _ = strings.builder_write_string(&b, "<li><a href=\"")
+				_, _ = strings.builder_write_string(&b, href)
+				_, _ = strings.builder_write_string(&b, "\">")
+				_, _ = strings.builder_write_string(&b, html_escape(arena, h.title))
+				_, _ = strings.builder_write_string(&b, "</a></li>\n")
 			}
-			_ = strings.builder_append_string(&b, "</ul>\n")
+			_, _ = strings.builder_write_string(&b, "</ul>\n")
 		}
-		_ = strings.builder_append_string(&b, "</li>\n")
+		_, _ = strings.builder_write_string(&b, "</li>\n")
 	}
-	_ = strings.builder_append_string(&b, "</ul>\n</nav>\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "</ul>\n</nav>\n")
+	return strings.to_string(&b)
 }
 
 site_render_outline_headings :: proc(arena: ^memory.Arena, headings: []Page_Heading) -> string {
 	if len(headings) == 0 do return ""
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "<details class=\"outline\">\n<summary>On this page</summary>\n<p class=\"outline-title\" aria-hidden=\"true\">On this page</p>\n<ul class=\"tree-lines\">\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "<details class=\"outline\">\n<summary>On this page</summary>\n<p class=\"outline-title\" aria-hidden=\"true\">On this page</p>\n<ul class=\"tree-lines\">\n")
 	i := 0
 	for i < len(headings) {
 		h := headings[i]
-		_ = strings.builder_append_string(&b, "<li><a href=\"#")
-		_ = strings.builder_append_string(&b, h.id)
-		_ = strings.builder_append_string(&b, "\">")
-		_ = strings.builder_append_string(&b, html_escape(arena, h.title))
-		_ = strings.builder_append_string(&b, "</a>")
+		_, _ = strings.builder_write_string(&b, "<li><a href=\"#")
+		_, _ = strings.builder_write_string(&b, h.id)
+		_, _ = strings.builder_write_string(&b, "\">")
+		_, _ = strings.builder_write_string(&b, html_escape(arena, h.title))
+		_, _ = strings.builder_write_string(&b, "</a>")
 		if h.level == 2 && i + 1 < len(headings) && headings[i + 1].level == 3 {
-			_ = strings.builder_append_string(&b, "\n<ul class=\"tree-lines\">\n")
+			_, _ = strings.builder_write_string(&b, "\n<ul class=\"tree-lines\">\n")
 			i += 1
 			for i < len(headings) && headings[i].level == 3 {
-				_ = strings.builder_append_string(&b, "<li><a href=\"#")
-				_ = strings.builder_append_string(&b, headings[i].id)
-				_ = strings.builder_append_string(&b, "\">")
-				_ = strings.builder_append_string(&b, html_escape(arena, headings[i].title))
-				_ = strings.builder_append_string(&b, "</a></li>\n")
+				_, _ = strings.builder_write_string(&b, "<li><a href=\"#")
+				_, _ = strings.builder_write_string(&b, headings[i].id)
+				_, _ = strings.builder_write_string(&b, "\">")
+				_, _ = strings.builder_write_string(&b, html_escape(arena, headings[i].title))
+				_, _ = strings.builder_write_string(&b, "</a></li>\n")
 				i += 1
 			}
-			_ = strings.builder_append_string(&b, "</ul>\n")
+			_, _ = strings.builder_write_string(&b, "</ul>\n")
 		} else {
 			i += 1
 		}
-		_ = strings.builder_append_string(&b, "</li>\n")
+		_, _ = strings.builder_write_string(&b, "</li>\n")
 	}
-	_ = strings.builder_append_string(&b, "</ul>\n</details>\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "</ul>\n</details>\n")
+	return strings.to_string(&b)
 }
 
 site_is_hex_sha :: proc "contextless" (sha: string) -> bool {
@@ -1152,8 +1132,8 @@ site_is_hex_sha :: proc "contextless" (sha: string) -> bool {
 }
 
 site_lookup_packed_ref :: proc(arena: ^memory.Arena, packed_path: string, ref_name: string) -> string {
-	raw, ok := os.read_entire_file(arena, packed_path)
-	if !ok do return ""
+	raw, read_err := os.read_entire_file(packed_path, memory.arena_allocator(arena))
+	if read_err != .None do return ""
 	text := transmute(string)raw
 	pos := 0
 	for pos < len(text) {
@@ -1174,33 +1154,34 @@ site_lookup_packed_ref :: proc(arena: ^memory.Arena, packed_path: string, ref_na
 }
 
 site_read_git_commit :: proc(arena: ^memory.Arena) -> string {
+	alloc := memory.arena_allocator(arena)
 	git_dir := ".git"
-	if !os.is_directory(git_dir) {
-		raw, r_ok := os.read_entire_file(arena, git_dir)
-		if !r_ok do return ""
+	if !os.is_dir(git_dir) {
+		raw, r_err := os.read_entire_file(git_dir, alloc)
+		if r_err != .None do return ""
 		line := strings.trim_space(transmute(string)raw)
 		if !strings.has_prefix(line, "gitdir:") do return ""
 		target := strings.trim_space(line[7:])
 		if len(target) == 0 do return ""
 		git_dir = target
 	}
-	head_path, h_ok := path.join(arena, git_dir, "HEAD")
-	if !h_ok do return ""
-	head_raw, hr_ok := os.read_entire_file(arena, head_path)
-	if !hr_ok do return ""
+	head_path := path.join(git_dir, "HEAD", allocator = alloc)
+	if len(head_path) == 0 do return ""
+	head_raw, hr_err := os.read_entire_file(head_path, alloc)
+	if hr_err != .None do return ""
 	head := strings.trim_space(transmute(string)head_raw)
 	if !strings.has_prefix(head, "ref:") {
 		return head if site_is_hex_sha(head) else ""
 	}
 	ref_name := strings.trim_space(head[4:])
 	if len(ref_name) == 0 do return ""
-	if ref_path, rp_ok := path.join(arena, git_dir, ref_name); rp_ok {
-		if ref_raw, rr_ok := os.read_entire_file(arena, ref_path); rr_ok {
+	if ref_path := path.join(git_dir, ref_name, allocator = alloc); len(ref_path) > 0 {
+		if ref_raw, rr_err := os.read_entire_file(ref_path, alloc); rr_err == .None {
 			sha := strings.trim_space(transmute(string)ref_raw)
 			if site_is_hex_sha(sha) do return sha
 		}
 	}
-	if packed_path, pp_ok := path.join(arena, git_dir, "packed-refs"); pp_ok {
+	if packed_path := path.join(git_dir, "packed-refs", allocator = alloc); len(packed_path) > 0 {
 		sha := site_lookup_packed_ref(arena, packed_path, ref_name)
 		if len(sha) > 0 do return sha
 	}
@@ -1208,7 +1189,8 @@ site_read_git_commit :: proc(arena: ^memory.Arena) -> string {
 }
 
 site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sections: []Site_Nav_Section, commit_sha: string) -> string {
-	b := strings.builder_make(arena)
+	alloc := memory.arena_allocator(arena)
+	b := strings.builder_make(0, alloc)
 	root := site_root_prefix(arena, spec.path)
 	canonical := site_canonical_url(arena, spec.path)
 	layout_cls := "layout-documentation" if spec.is_doc else "layout-presentation"
@@ -1217,21 +1199,18 @@ site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sect
 	desc_esc := html_escape(arena, spec.description)
 	og_image := SITE_CANONICAL_BASE + "/og.png"
 
-	head_args := [7]format.Value{
-		format.value(title_esc),
-		format.value(desc_esc),
-		format.value(canonical),
-		format.value(og_image),
-		format.value(root),
-		format.value(spec.section),
-		format.value(layout_cls),
-	}
-	head_html, _ := format.format_arena(
-		arena,
+	head_html := format.to_string(
 		"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{0}</title>\n<meta name=\"description\" content=\"{1}\">\n<meta name=\"theme-color\" content=\"#f5f8f4\" media=\"(prefers-color-scheme: light)\">\n<meta name=\"theme-color\" content=\"#0f1612\" media=\"(prefers-color-scheme: dark)\">\n<link rel=\"canonical\" href=\"{2}\">\n<meta property=\"og:site_name\" content=\"Lex Programming Language\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"{0}\">\n<meta property=\"og:description\" content=\"{1}\">\n<meta property=\"og:url\" content=\"{2}\">\n<meta property=\"og:image\" content=\"{3}\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"og:image:alt\" content=\"Lex Programming Language\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:title\" content=\"{0}\">\n<meta name=\"twitter:description\" content=\"{1}\">\n<meta name=\"twitter:image\" content=\"{3}\">\n<link rel=\"icon\" href=\"{4}favicon.svg\" type=\"image/svg+xml\">\n<script>(function(){{try{{var t=localStorage.getItem(\"lex-theme\");if(t===\"dark\"||t===\"light\")document.documentElement.dataset.theme=t;}}catch(e){{}}}})();</script>\n<link rel=\"stylesheet\" href=\"{4}style.css\">\n<script src=\"{4}hints.js\" defer></script>\n<script src=\"{4}nav.js\" data-root=\"{4}\" defer></script>\n</head>\n<body class=\"section-{5} {6}\">\n<a class=\"skip\" href=\"#content\">Skip to the content</a>\n",
-		head_args[:],
+		title_esc,
+		desc_esc,
+		canonical,
+		og_image,
+		root,
+		spec.section,
+		layout_cls,
+		allocator = alloc,
 	)
-	_ = strings.builder_append_string(&b, head_html)
+	_, _ = strings.builder_write_string(&b, head_html)
 
 	lang_cur := " aria-current=\"page\"" if spec.section == "language" else ""
 	std_cur := " aria-current=\"page\"" if spec.section == "stdlib" else ""
@@ -1240,115 +1219,112 @@ site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sect
 	cli_cur := " aria-current=\"page\"" if spec.section == "cli" else ""
 	src_cur := " aria-current=\"page\"" if spec.section == "sources" else ""
 
-	bar_args := [15]format.Value{
-		format.value(site_href(arena, spec.path, "index.html")),
-		format.value(root),
-		format.value(site_href(arena, spec.path, "language/index.html")),
-		format.value(lang_cur),
-		format.value(site_href(arena, spec.path, "stdlib/index.html")),
-		format.value(std_cur),
-		format.value(site_href(arena, spec.path, "declarations/index.html")),
-		format.value(decl_cur),
-		format.value(site_href(arena, spec.path, "tools/index.html")),
-		format.value(tools_cur),
-		format.value(site_href(arena, spec.path, "cli/index.html")),
-		format.value(cli_cur),
-		format.value(site_href(arena, spec.path, "sources.html")),
-		format.value(src_cur),
-		format.value(GITHUB_REPO),
-	}
-	bar_html, _ := format.format_arena(
-		arena,
+	bar_html := format.to_string(
 		"<header class=\"bar\">\n<div class=\"bar-inner\">\n<a class=\"bar-home\" href=\"{0}\"><img src=\"{1}logo.svg\" width=\"28\" height=\"30\" alt=\"\">Lex</a>\n<details class=\"bar-menu\">\n<summary class=\"bar-menu-button\" aria-label=\"Menu\"><svg class=\"icon icon-menu\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 12h16\"/><path d=\"M4 6h16\"/><path d=\"M4 18h16\"/></svg><svg class=\"icon icon-close\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg><span class=\"bar-menu-name\">Menu</span></summary>\n<div class=\"bar-menu-content\">\n<nav class=\"bar-sections\" aria-label=\"Sections\">\n<ul>\n<li><a href=\"{2}\"{3}>Language</a></li>\n<li><a href=\"{4}\"{5}>Stdlib</a></li>\n<li><a href=\"{6}\"{7}>Declarations</a></li>\n<li><a href=\"{8}\"{9}>Tools</a></li>\n<li><a href=\"{10}\"{11}>CLI</a></li>\n<li><a href=\"{12}\"{13}>Sources</a></li>\n<li><a href=\"{14}\">GitHub</a></li>\n</ul>\n</nav>\n<div class=\"search\" role=\"search\">\n<label class=\"search-label\" for=\"site-search-input\">Search</label>\n<input id=\"site-search-input\" type=\"search\" placeholder=\"Search (/)\" autocomplete=\"off\">\n<div id=\"site-search-panel\" class=\"search-panel\" hidden>\n<ul id=\"site-search-list\" class=\"search-list\"></ul>\n</div>\n</div>\n",
-		bar_args[:],
+		site_href(arena, spec.path, "index.html"),
+		root,
+		site_href(arena, spec.path, "language/index.html"),
+		lang_cur,
+		site_href(arena, spec.path, "stdlib/index.html"),
+		std_cur,
+		site_href(arena, spec.path, "declarations/index.html"),
+		decl_cur,
+		site_href(arena, spec.path, "tools/index.html"),
+		tools_cur,
+		site_href(arena, spec.path, "cli/index.html"),
+		cli_cur,
+		site_href(arena, spec.path, "sources.html"),
+		src_cur,
+		GITHUB_REPO,
+		allocator = alloc,
 	)
-	_ = strings.builder_append_string(&b, bar_html)
+	_, _ = strings.builder_write_string(&b, bar_html)
 
 	if spec.is_doc {
-		_ = strings.builder_append_string(&b, site_render_tree(arena, spec.path, sections))
+		_, _ = strings.builder_write_string(&b, site_render_tree(arena, spec.path, sections))
 	}
-	_ = strings.builder_append_string(&b, "</div>\n</details>\n<button type=\"button\" id=\"theme-toggle\" class=\"theme-toggle\" aria-label=\"Toggle color theme\" title=\"Toggle color theme\"><svg class=\"icon icon-sun\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2\"/><path d=\"M12 20v2\"/><path d=\"m4.93 4.93 1.41 1.41\"/><path d=\"m17.66 17.66 1.41 1.41\"/><path d=\"M2 12h2\"/><path d=\"M20 12h2\"/><path d=\"m6.34 17.66-1.41 1.41\"/><path d=\"m19.07 4.93-1.41 1.41\"/></svg><svg class=\"icon icon-moon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg></button>\n</div>\n</header>\n")
+	_, _ = strings.builder_write_string(&b, "</div>\n</details>\n<button type=\"button\" id=\"theme-toggle\" class=\"theme-toggle\" aria-label=\"Toggle color theme\" title=\"Toggle color theme\"><svg class=\"icon icon-sun\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2\"/><path d=\"M12 20v2\"/><path d=\"m4.93 4.93 1.41 1.41\"/><path d=\"m17.66 17.66 1.41 1.41\"/><path d=\"M2 12h2\"/><path d=\"M20 12h2\"/><path d=\"m6.34 17.66-1.41 1.41\"/><path d=\"m19.07 4.93-1.41 1.41\"/></svg><svg class=\"icon icon-moon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg></button>\n</div>\n</header>\n")
 
 	if spec.is_doc {
-		_ = strings.builder_append_string(&b, "<main id=\"content\" class=\"documentation\">\n")
+		_, _ = strings.builder_write_string(&b, "<main id=\"content\" class=\"documentation\">\n")
 		if len(spec.outline) != 0 {
-			_ = strings.builder_append_string(&b, spec.outline)
+			_, _ = strings.builder_write_string(&b, spec.outline)
 		}
-		_ = strings.builder_append_string(&b, "<div class=\"text\">\n")
+		_, _ = strings.builder_write_string(&b, "<div class=\"text\">\n")
 		if len(spec.crumbs) > 0 {
-			_ = strings.builder_append_string(&b, "<nav class=\"crumbs\" aria-label=\"Breadcrumbs\">\n<ol>\n")
+			_, _ = strings.builder_write_string(&b, "<nav class=\"crumbs\" aria-label=\"Breadcrumbs\">\n<ol>\n")
 			for c in spec.crumbs {
-				_ = strings.builder_append_string(&b, "<li><a href=\"")
-				_ = strings.builder_append_string(&b, site_href(arena, spec.path, c.path))
-				_ = strings.builder_append_string(&b, "\">")
-				_ = strings.builder_append_string(&b, html_escape(arena, c.title))
-				_ = strings.builder_append_string(&b, "</a></li>\n")
+				_, _ = strings.builder_write_string(&b, "<li><a href=\"")
+				_, _ = strings.builder_write_string(&b, site_href(arena, spec.path, c.path))
+				_, _ = strings.builder_write_string(&b, "\">")
+				_, _ = strings.builder_write_string(&b, html_escape(arena, c.title))
+				_, _ = strings.builder_write_string(&b, "</a></li>\n")
 			}
-			_ = strings.builder_append_string(&b, "<li aria-current=\"page\">")
-			_ = strings.builder_append_string(&b, html_escape(arena, spec.short_title))
-			_ = strings.builder_append_string(&b, "</li>\n</ol>\n</nav>\n")
+			_, _ = strings.builder_write_string(&b, "<li aria-current=\"page\">")
+			_, _ = strings.builder_write_string(&b, html_escape(arena, spec.short_title))
+			_, _ = strings.builder_write_string(&b, "</li>\n</ol>\n</nav>\n")
 		}
-		_ = strings.builder_append_string(&b, spec.body)
-		_ = strings.builder_append_byte(&b, '\n')
+		_, _ = strings.builder_write_string(&b, spec.body)
+		_ = strings.builder_write_byte(&b, '\n')
 		if len(spec.prev.path) != 0 || len(spec.next.path) != 0 {
-			_ = strings.builder_append_string(&b, "<nav class=\"neighbours\" aria-label=\"Previous and next\">\n")
+			_, _ = strings.builder_write_string(&b, "<nav class=\"neighbours\" aria-label=\"Previous and next\">\n")
 			if len(spec.prev.path) != 0 {
-				_ = strings.builder_append_string(&b, "<a class=\"neighbours-prev\" href=\"")
-				_ = strings.builder_append_string(&b, site_href(arena, spec.path, spec.prev.path))
-				_ = strings.builder_append_string(&b, "\">&larr; ")
-				_ = strings.builder_append_string(&b, html_escape(arena, spec.prev.title))
-				_ = strings.builder_append_string(&b, "</a>\n")
+				_, _ = strings.builder_write_string(&b, "<a class=\"neighbours-prev\" href=\"")
+				_, _ = strings.builder_write_string(&b, site_href(arena, spec.path, spec.prev.path))
+				_, _ = strings.builder_write_string(&b, "\">&larr; ")
+				_, _ = strings.builder_write_string(&b, html_escape(arena, spec.prev.title))
+				_, _ = strings.builder_write_string(&b, "</a>\n")
 			}
 			if len(spec.next.path) != 0 {
-				_ = strings.builder_append_string(&b, "<a class=\"neighbours-next\" href=\"")
-				_ = strings.builder_append_string(&b, site_href(arena, spec.path, spec.next.path))
-				_ = strings.builder_append_string(&b, "\">")
-				_ = strings.builder_append_string(&b, html_escape(arena, spec.next.title))
-				_ = strings.builder_append_string(&b, " &rarr;</a>\n")
+				_, _ = strings.builder_write_string(&b, "<a class=\"neighbours-next\" href=\"")
+				_, _ = strings.builder_write_string(&b, site_href(arena, spec.path, spec.next.path))
+				_, _ = strings.builder_write_string(&b, "\">")
+				_, _ = strings.builder_write_string(&b, html_escape(arena, spec.next.title))
+				_, _ = strings.builder_write_string(&b, " &rarr;</a>\n")
 			}
-			_ = strings.builder_append_string(&b, "</nav>\n")
+			_, _ = strings.builder_write_string(&b, "</nav>\n")
 		}
-		_ = strings.builder_append_string(&b, "</div>\n</main>\n")
+		_, _ = strings.builder_write_string(&b, "</div>\n</main>\n")
 	} else {
-		_ = strings.builder_append_string(&b, "<main id=\"content\" class=\"page\">\n")
-		_ = strings.builder_append_string(&b, spec.body)
-		_ = strings.builder_append_string(&b, "\n</main>\n")
+		_, _ = strings.builder_write_string(&b, "<main id=\"content\" class=\"page\">\n")
+		_, _ = strings.builder_write_string(&b, spec.body)
+		_, _ = strings.builder_write_string(&b, "\n</main>\n")
 	}
 
 	sources_href := site_href(arena, spec.path, "sources.html")
-	_ = strings.builder_append_string(&b, "<footer class=\"foot\">\n<div class=\"foot-inner\">\n<p class=\"foot-maker\"><span class=\"foot-maker-brand\">Lex</span> &middot; by <span class=\"maker\"><img src=\"")
-	_ = strings.builder_append_string(&b, root)
-	_ = strings.builder_append_string(&b, "froment_software.png\" width=\"16\" height=\"16\" alt=\"\"><a href=\"https://froment.software\">Froment Software</a></span></p>\n<p class=\"foot-meta\"><a href=\"https://github.com/sachahjkl/lex/releases\">v")
-	_ = strings.builder_append_string(&b, LEX_RELEASE_VERSION)
-	_ = strings.builder_append_string(&b, "</a>")
+	_, _ = strings.builder_write_string(&b, "<footer class=\"foot\">\n<div class=\"foot-inner\">\n<p class=\"foot-maker\"><span class=\"foot-maker-brand\">Lex</span> &middot; by <span class=\"maker\"><img src=\"")
+	_, _ = strings.builder_write_string(&b, root)
+	_, _ = strings.builder_write_string(&b, "froment_software.png\" width=\"16\" height=\"16\" alt=\"\"><a href=\"https://froment.software\">Froment Software</a></span></p>\n<p class=\"foot-meta\"><a href=\"https://github.com/sachahjkl/lex/releases\">v")
+	_, _ = strings.builder_write_string(&b, LEX_RELEASE_VERSION)
+	_, _ = strings.builder_write_string(&b, "</a>")
 	if len(commit_sha) >= 12 {
-		_ = strings.builder_append_string(&b, " &middot; commit <a href=\"https://github.com/sachahjkl/lex/commit/")
-		_ = strings.builder_append_string(&b, commit_sha)
-		_ = strings.builder_append_string(&b, "\"><code>")
-		_ = strings.builder_append_string(&b, commit_sha[:12])
-		_ = strings.builder_append_string(&b, "</code></a>")
+		_, _ = strings.builder_write_string(&b, " &middot; commit <a href=\"https://github.com/sachahjkl/lex/commit/")
+		_, _ = strings.builder_write_string(&b, commit_sha)
+		_, _ = strings.builder_write_string(&b, "\"><code>")
+		_, _ = strings.builder_write_string(&b, commit_sha[:12])
+		_, _ = strings.builder_write_string(&b, "</code></a>")
 	}
-	_ = strings.builder_append_string(&b, " &middot; <a href=\"")
-	_ = strings.builder_append_string(&b, GITHUB_REPO)
-	_ = strings.builder_append_string(&b, "\">GitHub</a> &middot; <a href=\"")
-	_ = strings.builder_append_string(&b, sources_href)
-	_ = strings.builder_append_string(&b, "\">Sources &amp; licenses</a></p>\n</div>\n</footer>\n</body>\n</html>\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, " &middot; <a href=\"")
+	_, _ = strings.builder_write_string(&b, GITHUB_REPO)
+	_, _ = strings.builder_write_string(&b, "\">GitHub</a> &middot; <a href=\"")
+	_, _ = strings.builder_write_string(&b, sources_href)
+	_, _ = strings.builder_write_string(&b, "\">Sources &amp; licenses</a></p>\n</div>\n</footer>\n</body>\n</html>\n")
+	return strings.to_string(&b)
 }
 
 site_copy_assets :: proc(arena: ^memory.Arena, from: string, to: string) -> bool {
+	alloc := memory.arena_allocator(arena)
 	if !make_directory_all(to) {
-		args := [1]format.Value{format.value(to)}
-		write_stderr_fmt(arena, "lextool: cannot create folder {}\n", args[:])
+		write_stderr_fmt("lextool: cannot create folder {}\n", to)
 		return false
 	}
 	entries, ok := entries_sorted(arena, from)
 	if !ok do return false
 	for entry in entries {
-		source, s_ok := path.join(arena, from, entry.name)
-		target, t_ok := path.join(arena, to, entry.name)
-		if !s_ok || !t_ok do return false
-		if entry.is_directory {
+		source := path.join(from, entry.name, allocator = alloc)
+		target := path.join(to, entry.name, allocator = alloc)
+		if len(source) == 0 || len(target) == 0 do return false
+		if entry.is_dir {
 			if !site_copy_assets(arena, source, target) do return false
 		} else if !strings.has_prefix(entry.name, ".") && !strings.has_suffix(entry.name, ".html") {
 			if !copy_raw(arena, source, target) do return false
@@ -1357,47 +1333,47 @@ site_copy_assets :: proc(arena: ^memory.Arena, from: string, to: string) -> bool
 	return true
 }
 
-site_collect_html_files :: proc(arena: ^memory.Arena, base_dir: string, dir: string, out: ^collections.Dynamic_Array(string)) -> bool {
+site_collect_html_files :: proc(arena: ^memory.Arena, base_dir: string, dir: string, out: ^collections.Array(string)) -> bool {
+	alloc := memory.arena_allocator(arena)
 	entries, ok := entries_sorted(arena, dir)
 	if !ok do return false
-	prefix_args := [1]format.Value{format.value(base_dir)}
-	base_prefix, _ := format.format_arena(arena, "{}/", prefix_args[:])
+	base_prefix := format.to_string("{}/", base_dir, allocator = alloc)
 	for entry in entries {
-		full, j_ok := path.join(arena, dir, entry.name)
-		if !j_ok do return false
-		if entry.is_directory {
+		full := path.join(dir, entry.name, allocator = alloc)
+		if len(full) == 0 do return false
+		if entry.is_dir {
 			if !site_collect_html_files(arena, base_dir, full, out) do return false
 		} else if strings.has_suffix(entry.name, ".html") {
 			rel := strings.trim_prefix(full, base_prefix)
-			if !collections.array_append(out, rel) do return false
+			if collections.append(out, rel) != .None do return false
 		}
 	}
 	return true
 }
 
 site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
-	html_files := collections.array_make(arena, string)
+	alloc := memory.arena_allocator(arena)
+	html_files := collections.array_make(string, 0, alloc)
 	if !site_collect_html_files(arena, root_dir, root_dir, &html_files) do return false
-	files := collections.array_slice(&html_files)
+	files := collections.to_slice(&html_files)
 	if len(files) == 0 {
 		write_stderr("lextool: no HTML files generated in build/site\n")
 		return false
 	}
 
-	pages := collections.array_make(arena, Page_Anchor_Set)
-	page_index := collections.map_make(arena, string, int, collections.hash_string, collections.equal_string)
+	pages := collections.array_make(Page_Anchor_Set, 0, alloc)
+	page_index := collections.map_make(string, int, 0, alloc)
 
 	for rel in files {
-		full, j_ok := path.join(arena, root_dir, rel)
-		if !j_ok do return false
-		raw, read_ok := os.read_entire_file(arena, full)
-		if !read_ok {
-			args := [1]format.Value{format.value(full)}
-			write_stderr_fmt(arena, "lextool: cannot read {}\n", args[:])
+		full := path.join(root_dir, rel, allocator = alloc)
+		if len(full) == 0 do return false
+		raw, read_err := os.read_entire_file(full, alloc)
+		if read_err != .None {
+			write_stderr_fmt("lextool: cannot read {}\n", full)
 			return false
 		}
 		text := transmute(string)raw
-		ids := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+		ids := collections.map_make(string, bool, 0, alloc)
 		at := 0
 		for {
 			pos := strings.index_string(text[at:], "id=\"")
@@ -1409,18 +1385,17 @@ site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 			at = s + e + 1
 		}
 		idx := pages.count
-		_ = collections.array_append(&pages, Page_Anchor_Set{rel = rel, text = text, ids = ids})
+		_ = collections.append(&pages, Page_Anchor_Set{rel = rel, text = text, ids = ids})
 		_ = collections.map_set(&page_index, rel, idx)
 	}
 
-	page_slice := collections.array_slice(&pages)
+	page_slice := collections.to_slice(&pages)
 	ok := true
 	attrs := [2]string{"href=\"", "src=\""}
-	root_prefix_args := [1]format.Value{format.value(root_dir)}
-	root_prefix, _ := format.format_arena(arena, "{}/", root_prefix_args[:])
+	root_prefix := format.to_string("{}/", root_dir, allocator = alloc)
 
 	for page in page_slice {
-		full_page, _ := path.join(arena, root_dir, page.rel)
+		full_page := path.join(root_dir, page.rel, allocator = alloc)
 		page_dir := path.parent(full_page)
 		text := page.text
 		for attr in attrs {
@@ -1452,16 +1427,14 @@ site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 				if len(target_part) == 0 {
 					target_full = full_page
 				} else {
-					joined, _ := path.join(arena, page_dir, target_part)
+					joined := path.join(page_dir, target_part, allocator = alloc)
 					if strings.has_suffix(target_part, "/") {
-						joined, _ = path.join(arena, joined, "index.html")
+						joined = path.join(joined, "index.html", allocator = alloc)
 					}
-					cleaned, _ := path.normalize(arena, joined)
-					target_full = cleaned
+					target_full = path.normalize(joined, alloc)
 				}
-				if !os.path_exists(target_full) {
-					err_args := [3]format.Value{format.value(page.rel), format.value(val), format.value(target_full)}
-					write_stderr_fmt(arena, "lextool: broken link in {}: {} (missing {})\n", err_args[:])
+				if !os.exists(target_full) {
+					write_stderr_fmt("lextool: broken link in {}: {} (missing {})\n", page.rel, val, target_full)
 					ok = false
 					continue
 				}
@@ -1474,8 +1447,7 @@ site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 						has_anchor = found_id && found_val
 					}
 					if !has_anchor {
-						err_args := [4]format.Value{format.value(page.rel), format.value(val), format.value(target_anchor), format.value(target_rel)}
-						write_stderr_fmt(arena, "lextool: broken anchor in {}: {} (missing #{} in {})\n", err_args[:])
+						write_stderr_fmt("lextool: broken anchor in {}: {} (missing #{} in {})\n", page.rel, val, target_anchor, target_rel)
 						ok = false
 					}
 				}
@@ -1486,12 +1458,12 @@ site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 }
 
 site_verify_skill :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
-	skill_path, sp_ok := path.join(arena, root_dir, "SKILL.md")
-	if !sp_ok do return false
-	raw, read_ok := os.read_entire_file(arena, skill_path)
-	if !read_ok {
-		args := [1]format.Value{format.value(skill_path)}
-		write_stderr_fmt(arena, "lextool: missing {}\n", args[:])
+	alloc := memory.arena_allocator(arena)
+	skill_path := path.join(root_dir, "SKILL.md", allocator = alloc)
+	if len(skill_path) == 0 do return false
+	raw, read_err := os.read_entire_file(skill_path, alloc)
+	if read_err != .None {
+		write_stderr_fmt("lextool: missing {}\n", skill_path)
 		return false
 	}
 	text := transmute(string)raw
@@ -1532,13 +1504,11 @@ site_verify_skill :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 			rel = rel[:hash_idx]
 		}
 		if len(rel) == 0 || strings.has_suffix(rel, "/") {
-			ra := [1]format.Value{format.value(rel)}
-			rel, _ = format.format_arena(arena, "{}index.html", ra[:])
+			rel = format.to_string("{}index.html", rel, allocator = alloc)
 		}
-		target, _ := path.join(arena, root_dir, rel)
-		if !os.path_exists(target) {
-			err_args := [3]format.Value{format.value(prefix), format.value(rel), format.value(target)}
-			write_stderr_fmt(arena, "lextool: broken link in site/SKILL.md: {}{} (missing {})\n", err_args[:])
+		target := path.join(root_dir, rel, allocator = alloc)
+		if !os.exists(target) {
+			write_stderr_fmt("lextool: broken link in site/SKILL.md: {}{} (missing {})\n", prefix, rel, target)
 			ok = false
 		}
 	}

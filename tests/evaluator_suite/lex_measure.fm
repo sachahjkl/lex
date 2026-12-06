@@ -41,12 +41,8 @@ compute_stats :: proc(samples: []i64) -> Measure_Stats {
 }
 
 @(private = "file")
-measure_print :: proc(arena: ^memory.Arena, tmpl: string, args: []format.Value) {
-	mark := memory.arena_mark(arena)
-	if text, ok := format.format_arena(arena, tmpl, args); ok {
-		_ = os.write_standard_output(text)
-	}
-	memory.arena_reset(arena, mark)
+measure_print :: proc(tmpl: string, args: ..any) {
+	format.print(tmpl, ..args)
 }
 
 // ---- Workload generators (deterministic from fixed seed/structure).
@@ -54,138 +50,138 @@ measure_print :: proc(arena: ^memory.Arena, tmpl: string, args: []format.Value) 
 // M1: 1 file (~180 KiB) with a 4,096-field record literal + 4,096-element list.
 @(private = "file")
 generate_m1_source :: proc(arena: ^memory.Arena) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, 256 * 1024)
-	_ = strings.builder_append_string(&b, "{\n  rec = {\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&b, 256 * 1024)
+	_, _ = strings.builder_write_string(&b, "{\n  rec = {\n")
 	for i in 0 ..< 4096 {
-		_ = strings.builder_append_string(&b, "    f_")
+		_, _ = strings.builder_write_string(&b, "    f_")
 		builder_append_padded_int(&b, i, 4)
-		_ = strings.builder_append_string(&b, " = ")
-		_ = strings.builder_append_int(&b, i64(i * 3 + 1))
-		_ = strings.builder_append_string(&b, ",\n")
+		_, _ = strings.builder_write_string(&b, " = ")
+		_, _ = strings.builder_write_i64(&b, i64(i * 3 + 1))
+		_, _ = strings.builder_write_string(&b, ",\n")
 	}
-	_ = strings.builder_append_string(&b, "  },\n  items = [\n")
+	_, _ = strings.builder_write_string(&b, "  },\n  items = [\n")
 	for i in 0 ..< 4096 {
-		_ = strings.builder_append_string(&b, "    ")
-		_ = strings.builder_append_int(&b, i64(i))
-		_ = strings.builder_append_string(&b, ",\n")
+		_, _ = strings.builder_write_string(&b, "    ")
+		_, _ = strings.builder_write_i64(&b, i64(i))
+		_, _ = strings.builder_write_string(&b, ",\n")
 	}
-	_ = strings.builder_append_string(&b, "  ],\n}\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "  ],\n}\n")
+	return strings.to_string(&b)
 }
 
 // M2: 1,024-field base record + 64 `with` overlays (4 overrides each, strictly
 // override-only) + 1,024 / 4,096 field lookups.
 @(private = "file")
 generate_m2_source :: proc(arena: ^memory.Arena, base_fields: int, overlays: int, lookups: int) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, 128 * 1024)
-	_ = strings.builder_append_string(&b, "let base = {\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&b, 128 * 1024)
+	_, _ = strings.builder_write_string(&b, "let base = {\n")
 	for i in 0 ..< base_fields {
-		_ = strings.builder_append_string(&b, "  k_")
+		_, _ = strings.builder_write_string(&b, "  k_")
 		builder_append_padded_int(&b, i, 4)
-		_ = strings.builder_append_string(&b, " = ")
-		_ = strings.builder_append_int(&b, i64(i + 1))
-		_ = strings.builder_append_string(&b, ",\n")
+		_, _ = strings.builder_write_string(&b, " = ")
+		_, _ = strings.builder_write_i64(&b, i64(i + 1))
+		_, _ = strings.builder_write_string(&b, ",\n")
 	}
-	_ = strings.builder_append_string(&b, "},\n")
+	_, _ = strings.builder_write_string(&b, "},\n")
 	for ov in 0 ..< overlays {
-		_ = strings.builder_append_string(&b, "  ov_")
+		_, _ = strings.builder_write_string(&b, "  ov_")
 		builder_append_padded_int(&b, ov, 2)
 		if ov == 0 {
-			_ = strings.builder_append_string(&b, " = base with { ")
+			_, _ = strings.builder_write_string(&b, " = base with { ")
 		} else {
-			_ = strings.builder_append_string(&b, " = ov_")
+			_, _ = strings.builder_write_string(&b, " = ov_")
 			builder_append_padded_int(&b, ov - 1, 2)
-			_ = strings.builder_append_string(&b, " with { ")
+			_, _ = strings.builder_write_string(&b, " with { ")
 		}
 		for j in 0 ..< 4 {
 			idx := (ov * 17 + j * 131) % base_fields
-			_ = strings.builder_append_string(&b, "k_")
+			_, _ = strings.builder_write_string(&b, "k_")
 			builder_append_padded_int(&b, idx, 4)
-			_ = strings.builder_append_string(&b, " = ")
-			_ = strings.builder_append_int(&b, i64(ov * 1000 + j))
+			_, _ = strings.builder_write_string(&b, " = ")
+			_, _ = strings.builder_write_i64(&b, i64(ov * 1000 + j))
 			if j < 3 {
-				_ = strings.builder_append_string(&b, ", ")
+				_, _ = strings.builder_write_string(&b, ", ")
 			}
 		}
-		_ = strings.builder_append_string(&b, " },\n")
+		_, _ = strings.builder_write_string(&b, " },\n")
 	}
-	_ = strings.builder_append_string(&b, "  final_rec = ov_")
+	_, _ = strings.builder_write_string(&b, "  final_rec = ov_")
 	builder_append_padded_int(&b, overlays - 1, 2)
-	_ = strings.builder_append_string(&b, "\nin\n  ")
+	_, _ = strings.builder_write_string(&b, "\nin\n  ")
 	// Sum `lookups` lookups (mix of overridden and base-only keys).
 	for i in 0 ..< lookups {
 		idx := (i * 29) % base_fields
 		if i > 0 {
-			_ = strings.builder_append_string(&b, " + ")
+			_, _ = strings.builder_write_string(&b, " + ")
 		}
-		_ = strings.builder_append_string(&b, "final_rec.k_")
+		_, _ = strings.builder_write_string(&b, "final_rec.k_")
 		builder_append_padded_int(&b, idx, 4)
 	}
-	_ = strings.builder_append_string(&b, "\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "\n")
+	return strings.to_string(&b)
 }
 
 // M3: list of N records piped through filter |> map.
 @(private = "file")
 generate_m3_source :: proc(arena: ^memory.Arena, count: int) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, 128 * 1024)
-	_ = strings.builder_append_string(&b, "let items = [\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&b, 128 * 1024)
+	_, _ = strings.builder_write_string(&b, "let items = [\n")
 	for i in 0 ..< count {
-		_ = strings.builder_append_string(&b, "  { id = ")
-		_ = strings.builder_append_int(&b, i64(i))
-		_ = strings.builder_append_string(&b, ", score = ")
-		_ = strings.builder_append_int(&b, i64((i * 37) % 100))
-		_ = strings.builder_append_string(&b, " },\n")
+		_, _ = strings.builder_write_string(&b, "  { id = ")
+		_, _ = strings.builder_write_i64(&b, i64(i))
+		_, _ = strings.builder_write_string(&b, ", score = ")
+		_, _ = strings.builder_write_i64(&b, i64((i * 37) % 100))
+		_, _ = strings.builder_write_string(&b, " },\n")
 	}
-	_ = strings.builder_append_string(&b, "] in items |> filter((r) => r.score >= 50) |> map((r) => r.id + r.score)\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "] in items |> filter((r) => r.score >= 50) |> map((r) => r.id + r.score)\n")
+	return strings.to_string(&b)
 }
 
 // M4a: tail-recursive accumulator of N calls.
 @(private = "file")
 generate_m4a_source :: proc(arena: ^memory.Arena, n: int) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "let sum = (n, acc) => if n = 0 then acc else sum(n - 1, acc + n) in sum(")
-	_ = strings.builder_append_int(&b, i64(n))
-	_ = strings.builder_append_string(&b, ", 0)")
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "let sum = (n, acc) => if n = 0 then acc else sum(n - 1, acc + n) in sum(")
+	_, _ = strings.builder_write_i64(&b, i64(n))
+	_, _ = strings.builder_write_string(&b, ", 0)")
+	return strings.to_string(&b)
 }
 
 // M4b: non-tail recursion of depth N.
 @(private = "file")
 generate_m4b_source :: proc(arena: ^memory.Arena, depth: int) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "let walk = (d) => if d = 0 then 1 else 1 + walk(d - 1) in walk(")
-	_ = strings.builder_append_int(&b, i64(depth))
-	_ = strings.builder_append_string(&b, ")")
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "let walk = (d) => if d = 0 then 1 else 1 + walk(d - 1) in walk(")
+	_, _ = strings.builder_write_i64(&b, i64(depth))
+	_, _ = strings.builder_write_string(&b, ")")
+	return strings.to_string(&b)
 }
 
 // M5: string concatenation + equality checks (N items).
 @(private = "file")
 generate_m5_source :: proc(arena: ^memory.Arena, count: int) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, 64 * 1024)
-	_ = strings.builder_append_string(&b, "let mk = (name, ver) => \"pkg-\" + name + \"-\" + ver,\n  items = [")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&b, 64 * 1024)
+	_, _ = strings.builder_write_string(&b, "let mk = (name, ver) => \"pkg-\" + name + \"-\" + ver,\n  items = [")
 	for i in 0 ..< count {
 		if i > 0 {
-			_ = strings.builder_append_string(&b, ", ")
+			_, _ = strings.builder_write_string(&b, ", ")
 		}
-		_ = strings.builder_append_string(&b, "if mk(\"mod")
-		_ = strings.builder_append_int(&b, i64(i))
-		_ = strings.builder_append_string(&b, "\", \"1.")
-		_ = strings.builder_append_int(&b, i64(i % 10))
-		_ = strings.builder_append_string(&b, "\") = \"pkg-mod")
-		_ = strings.builder_append_int(&b, i64(i))
-		_ = strings.builder_append_string(&b, "-1.")
-		_ = strings.builder_append_int(&b, i64(i % 10))
-		_ = strings.builder_append_string(&b, "\" then 1 else 0")
+		_, _ = strings.builder_write_string(&b, "if mk(\"mod")
+		_, _ = strings.builder_write_i64(&b, i64(i))
+		_, _ = strings.builder_write_string(&b, "\", \"1.")
+		_, _ = strings.builder_write_i64(&b, i64(i % 10))
+		_, _ = strings.builder_write_string(&b, "\") = \"pkg-mod")
+		_, _ = strings.builder_write_i64(&b, i64(i))
+		_, _ = strings.builder_write_string(&b, "-1.")
+		_, _ = strings.builder_write_i64(&b, i64(i % 10))
+		_, _ = strings.builder_write_string(&b, "\" then 1 else 0")
 	}
-	_ = strings.builder_append_string(&b, "] in items\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "] in items\n")
+	return strings.to_string(&b)
 }
 
 // Multi-file .lex DAG (N files total: catalog.lex, lib files, app files).
@@ -216,82 +212,82 @@ generate_w1_graph :: proc(arena: ^memory.Arena, total_files: int) -> (root_sourc
 
 	// lib_00.lex .. lib_{lib_count-1}.lex
 	for i in 0 ..< lib_count {
-		nb := strings.builder_make(arena)
-		_ = strings.builder_append_string(&nb, "lib_")
+		nb := strings.builder_make(0, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&nb, "lib_")
 		builder_append_padded_int(&nb, i, 2)
-		_ = strings.builder_append_string(&nb, ".lex")
-		names[i] = strings.builder_to_string(&nb)
+		_, _ = strings.builder_write_string(&nb, ".lex")
+		names[i] = strings.to_string(&nb)
 
-		b := strings.builder_make(arena)
-		_ = strings.builder_reserve(&b, 2048)
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = strings.reserve(&b, 2048)
 		if i == 0 {
-			_ = strings.builder_append_string(&b, "{\n  base_ver = 100,\n  scale = (x) => x * 2 + 1,\n")
+			_, _ = strings.builder_write_string(&b, "{\n  base_ver = 100,\n  scale = (x) => x * 2 + 1,\n")
 		} else {
-			_ = strings.builder_append_string(&b, "let prev = import(\"lib_")
+			_, _ = strings.builder_write_string(&b, "let prev = import(\"lib_")
 			builder_append_padded_int(&b, i - 1, 2)
-			_ = strings.builder_append_string(&b, ".lex\") in {\n  base_ver = prev.base_ver + ")
-			_ = strings.builder_append_int(&b, i64(i))
-			_ = strings.builder_append_string(&b, ",\n  scale = (x) => prev.scale(x) + ")
-			_ = strings.builder_append_int(&b, i64(i))
-			_ = strings.builder_append_string(&b, ",\n")
+			_, _ = strings.builder_write_string(&b, ".lex\") in {\n  base_ver = prev.base_ver + ")
+			_, _ = strings.builder_write_i64(&b, i64(i))
+			_, _ = strings.builder_write_string(&b, ",\n  scale = (x) => prev.scale(x) + ")
+			_, _ = strings.builder_write_i64(&b, i64(i))
+			_, _ = strings.builder_write_string(&b, ",\n")
 		}
 		for f in 0 ..< 16 {
-			_ = strings.builder_append_string(&b, "  cfg_")
+			_, _ = strings.builder_write_string(&b, "  cfg_")
 			builder_append_padded_int(&b, f, 2)
-			_ = strings.builder_append_string(&b, " = { id = ")
-			_ = strings.builder_append_int(&b, i64(i * 100 + f))
-			_ = strings.builder_append_string(&b, ", weight = ")
-			_ = strings.builder_append_int(&b, i64(f * 3 + 1))
-			_ = strings.builder_append_string(&b, ", name = \"lib_")
+			_, _ = strings.builder_write_string(&b, " = { id = ")
+			_, _ = strings.builder_write_i64(&b, i64(i * 100 + f))
+			_, _ = strings.builder_write_string(&b, ", weight = ")
+			_, _ = strings.builder_write_i64(&b, i64(f * 3 + 1))
+			_, _ = strings.builder_write_string(&b, ", name = \"lib_")
 			builder_append_padded_int(&b, i, 2)
-			_ = strings.builder_append_string(&b, "_")
+			_, _ = strings.builder_write_string(&b, "_")
 			builder_append_padded_int(&b, f, 2)
-			_ = strings.builder_append_string(&b, "\" },\n")
+			_, _ = strings.builder_write_string(&b, "\" },\n")
 		}
-		_ = strings.builder_append_string(&b, "}\n")
-		sources[i] = strings.builder_to_string(&b)
+		_, _ = strings.builder_write_string(&b, "}\n")
+		sources[i] = strings.to_string(&b)
 	}
 
 	// app_000.lex .. app_{app_count-1}.lex
 	for i in 0 ..< app_count {
 		idx := lib_count + i
-		nb := strings.builder_make(arena)
-		_ = strings.builder_append_string(&nb, "app_")
+		nb := strings.builder_make(0, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&nb, "app_")
 		builder_append_padded_int(&nb, i, 3)
-		_ = strings.builder_append_string(&nb, ".lex")
-		names[idx] = strings.builder_to_string(&nb)
+		_, _ = strings.builder_write_string(&nb, ".lex")
+		names[idx] = strings.to_string(&nb)
 
 		lib_idx := i % min(10, lib_count)
-		b := strings.builder_make(arena)
-		_ = strings.builder_reserve(&b, 2048)
-		_ = strings.builder_append_string(&b, "let lib = import(\"lib_")
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = strings.reserve(&b, 2048)
+		_, _ = strings.builder_write_string(&b, "let lib = import(\"lib_")
 		builder_append_padded_int(&b, lib_idx, 2)
-		_ = strings.builder_append_string(&b, ".lex\"), base = lib.cfg_")
+		_, _ = strings.builder_write_string(&b, ".lex\"), base = lib.cfg_")
 		builder_append_padded_int(&b, i % 16, 2)
-		_ = strings.builder_append_string(&b, " in {\n  id = ")
-		_ = strings.builder_append_int(&b, i64(i))
-		_ = strings.builder_append_string(&b, ",\n  score = lib.scale(")
-		_ = strings.builder_append_int(&b, i64(i + 1))
-		_ = strings.builder_append_string(&b, ") + base.weight,\n  meta = base with { weight = ")
-		_ = strings.builder_append_int(&b, i64((i * 7) % 97))
-		_ = strings.builder_append_string(&b, " },\n}\n")
-		sources[idx] = strings.builder_to_string(&b)
+		_, _ = strings.builder_write_string(&b, " in {\n  id = ")
+		_, _ = strings.builder_write_i64(&b, i64(i))
+		_, _ = strings.builder_write_string(&b, ",\n  score = lib.scale(")
+		_, _ = strings.builder_write_i64(&b, i64(i + 1))
+		_, _ = strings.builder_write_string(&b, ") + base.weight,\n  meta = base with { weight = ")
+		_, _ = strings.builder_write_i64(&b, i64((i * 7) % 97))
+		_, _ = strings.builder_write_string(&b, " },\n}\n")
+		sources[idx] = strings.to_string(&b)
 	}
 
 	// Root catalog.lex exposing outputs.app_000 .. outputs.app_{app_count-1}
-	rb := strings.builder_make(arena)
-	_ = strings.builder_reserve(&rb, 32 * 1024)
-	_ = strings.builder_append_string(&rb, "{\n  outputs = {\n")
+	rb := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&rb, 32 * 1024)
+	_, _ = strings.builder_write_string(&rb, "{\n  outputs = {\n")
 	for i in 0 ..< app_count {
-		_ = strings.builder_append_string(&rb, "    app_")
-		_ = strings.builder_append_int(&rb, i64(i))
-		_ = strings.builder_append_string(&rb, " = import(\"app_")
+		_, _ = strings.builder_write_string(&rb, "    app_")
+		_, _ = strings.builder_write_i64(&rb, i64(i))
+		_, _ = strings.builder_write_string(&rb, " = import(\"app_")
 		builder_append_padded_int(&rb, i, 3)
-		_ = strings.builder_append_string(&rb, ".lex\").score,\n")
+		_, _ = strings.builder_write_string(&rb, ".lex\").score,\n")
 	}
-	_ = strings.builder_append_string(&rb, "  },\n}\n")
+	_, _ = strings.builder_write_string(&rb, "  },\n}\n")
 
-	return strings.builder_to_string(&rb), Measure_File_Map{names = names, sources = sources}
+	return strings.to_string(&rb), Measure_File_Map{names = names, sources = sources}
 }
 
 // Ten thousand console lines.
@@ -380,14 +376,14 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 	_ = os.write_standard_output("================================================================\n")
 	_ = os.write_standard_output("LEX BENCHMARK SUITE (v1 baseline / layer comparison)\n")
-	sz_args := [5]format.Value{
-		format.value(size_of(lex_parser.Ast_Node)),
-		format.value(size_of(lex_parser.Syntax_Tree)),
-		format.value(size_of(evaluator.Value)),
-		format.value(size_of(evaluator.Thunk)),
-		format.value(size_of(evaluator.Declaration_Workspace)),
-	}
-	measure_print(arena, "sizeof(Ast_Node)={0}, sizeof(Syntax_Tree)={1}, sizeof(Value)={2}, sizeof(Thunk)={3}, sizeof(Declaration_Workspace)={4}\n", sz_args[:])
+	measure_print(
+		"sizeof(Ast_Node)={0}, sizeof(Syntax_Tree)={1}, sizeof(Value)={2}, sizeof(Thunk)={3}, sizeof(Declaration_Workspace)={4}\n",
+		size_of(lex_parser.Ast_Node),
+		size_of(lex_parser.Syntax_Tree),
+		size_of(evaluator.Value),
+		size_of(evaluator.Thunk),
+		size_of(evaluator.Declaration_Workspace),
+	)
 	_ = os.write_standard_output("================================================================\n")
 
 	samples: [MEASURE_ROUNDS]i64
@@ -441,14 +437,14 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 			refusal = tree.refusal.refusal
 		}
 		st := compute_stats(samples[:])
-		args := [5]format.Value{
-			format.value(len(src)),
-			format.value(refusal == .None),
-			format.value(node_count),
-			format.value(f64(st.min_ns) / 1e6),
-			format.value(f64(st.median_ns) / 1e6),
-		}
-		measure_print(arena, "M1_parse_large ({0} B): ok={1} nodes={2} min={3:.3f} ms median={4:.3f} ms\n", args[:])
+		measure_print(
+			"M1_parse_large ({0} B): ok={1} nodes={2} min={3:.3f} ms median={4:.3f} ms\n",
+			len(src),
+			refusal == .None,
+			node_count,
+			f64(st.min_ns) / 1e6,
+			f64(st.median_ns) / 1e6,
+		)
 	}
 
 	// ---- M2: 1024-field base + 64 with overlays + 1024 and 4096 lookups
@@ -465,15 +461,15 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
 		st := compute_stats(samples[:])
-		args := [6]format.Value{
-			format.value(queries),
-			format.value(last_res.ok),
-			format.value(evaluator.value_integer(last_res.value)),
-			format.value(last_res.steps_taken),
-			format.value(f64(st.min_ns) / 1e6),
-			format.value(f64(st.median_ns) / 1e6),
-		}
-		measure_print(arena, "M2_deep_with_overlays (1024f+64ov+{0}q): ok={1} val={2} steps={3} min={4:.3f} ms median={5:.3f} ms\n", args[:])
+		measure_print(
+			"M2_deep_with_overlays (1024f+64ov+{0}q): ok={1} val={2} steps={3} min={4:.3f} ms median={5:.3f} ms\n",
+			queries,
+			last_res.ok,
+			evaluator.value_integer(last_res.value),
+			last_res.steps_taken,
+			f64(st.min_ns) / 1e6,
+			f64(st.median_ns) / 1e6,
+		)
 	}
 
 	// ---- M3: list pipeline
@@ -488,15 +484,15 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
 		st := compute_stats(samples[:])
-		args := [6]format.Value{
-			format.value(count),
-			format.value(last_res.ok),
-			format.value(last_res.value.meta),
-			format.value(last_res.steps_taken),
-			format.value(f64(st.min_ns) / 1e6),
-			format.value(f64(st.median_ns) / 1e6),
-		}
-		measure_print(arena, "M3_list_pipeline (N={0}): ok={1} out_len={2} steps={3} min={4:.3f} ms median={5:.3f} ms\n", args[:])
+		measure_print(
+			"M3_list_pipeline (N={0}): ok={1} out_len={2} steps={3} min={4:.3f} ms median={5:.3f} ms\n",
+			count,
+			last_res.ok,
+			last_res.value.meta,
+			last_res.steps_taken,
+			f64(st.min_ns) / 1e6,
+			f64(st.median_ns) / 1e6,
+		)
 	}
 
 	// ---- M4a & M4b: deep recursion
@@ -512,14 +508,14 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
 		st_a := compute_stats(samples[:])
-		args_a := [5]format.Value{
-			format.value(res_a.ok),
-			format.value(evaluator.value_integer(res_a.value)),
-			format.value(prof_a.tail_calls_total),
-			format.value(f64(st_a.min_ns) / 1e6),
-			format.value(f64(st_a.median_ns) / 1e6),
-		}
-		measure_print(arena, "M4a_tail_recursion (50000): ok={0} val={1} tco={2} min={3:.3f} ms median={4:.3f} ms\n", args_a[:])
+		measure_print(
+			"M4a_tail_recursion (50000): ok={0} val={1} tco={2} min={3:.3f} ms median={4:.3f} ms\n",
+			res_a.ok,
+			evaluator.value_integer(res_a.value),
+			prof_a.tail_calls_total,
+			f64(st_a.min_ns) / 1e6,
+			f64(st_a.median_ns) / 1e6,
+		)
 
 		src_b := generate_m4b_source(arena, 1_000)
 		res_b: evaluator.Declaration_Result
@@ -529,13 +525,13 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
 		st_b := compute_stats(samples[:])
-		args_b := [4]format.Value{
-			format.value(res_b.ok),
-			format.value(evaluator.value_integer(res_b.value)),
-			format.value(f64(st_b.min_ns) / 1e6),
-			format.value(f64(st_b.median_ns) / 1e6),
-		}
-		measure_print(arena, "M4b_nontail_recursion (1000): ok={0} val={1} min={2:.3f} ms median={3:.3f} ms\n", args_b[:])
+		measure_print(
+			"M4b_nontail_recursion (1000): ok={0} val={1} min={2:.3f} ms median={3:.3f} ms\n",
+			res_b.ok,
+			evaluator.value_integer(res_b.value),
+			f64(st_b.min_ns) / 1e6,
+			f64(st_b.median_ns) / 1e6,
+		)
 	}
 
 	// ---- M5: strings + equality
@@ -550,14 +546,14 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
 		st := compute_stats(samples[:])
-		args := [5]format.Value{
-			format.value(count),
-			format.value(last_res.ok),
-			format.value(last_res.value.meta),
-			format.value(f64(st.min_ns) / 1e6),
-			format.value(f64(st.median_ns) / 1e6),
-		}
-		measure_print(arena, "M5_strings (N={0}): ok={1} out_len={2} min={3:.3f} ms median={4:.3f} ms\n", args[:])
+		measure_print(
+			"M5_strings (N={0}): ok={1} out_len={2} min={3:.3f} ms median={4:.3f} ms\n",
+			count,
+			last_res.ok,
+			last_res.value.meta,
+			f64(st.min_ns) / 1e6,
+			f64(st.median_ns) / 1e6,
+		)
 	}
 
 	// ---- W1 & W2: 500-file DAG
@@ -575,13 +571,13 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
 		st_lazy := compute_stats(samples[:])
-		args_l := [4]format.Value{
-			format.value(last_lazy.ok),
-			format.value(evaluator.value_integer(last_lazy.value)),
-			format.value(f64(st_lazy.min_ns) / 1e6),
-			format.value(f64(st_lazy.median_ns) / 1e6),
-		}
-		measure_print(arena, "W1a_500_file_lazy: ok={0} val={1} min={2:.3f} ms median={3:.3f} ms\n", args_l[:])
+		measure_print(
+			"W1a_500_file_lazy: ok={0} val={1} min={2:.3f} ms median={3:.3f} ms\n",
+			last_lazy.ok,
+			evaluator.value_integer(last_lazy.value),
+			f64(st_lazy.min_ns) / 1e6,
+			f64(st_lazy.median_ns) / 1e6,
+		)
 
 		out_buf, _ := memory.arena_allocate_bytes(arena, 4 * 1024 * 1024, 8)
 		start := os.monotonic_nanoseconds()
@@ -589,14 +585,14 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 		full_ns := os.monotonic_nanoseconds() - start
 		hdr, _, _ := declaration_eval.output_read_header(out_buf[:written])
 		hash := blake3.hash(out_buf[:written])
-		args_f := [5]format.Value{
-			format.value(ok_full),
-			format.value(written),
-			format.value(hdr.steps_taken),
-			format.value(f64(full_ns) / 1e6),
-			format.value(u64(hash[0])),
-		}
-		measure_print(arena, "W1b_500_file_full: ok={0} written={1} steps={2} time={3:.3f} ms b0={4:02x}\n", args_f[:])
+		measure_print(
+			"W1b_500_file_full: ok={0} written={1} steps={2} time={3:.3f} ms b0={4:02x}\n",
+			ok_full,
+			written,
+			hdr.steps_taken,
+			f64(full_ns) / 1e6,
+			u64(hash[0]),
+		)
 
 		qcache := query_cache_make(arena, evaluator.QUERY_CACHE_DEFAULT_POOLS, 0)
 		qprof: evaluator.Evaluation_Profile
@@ -621,25 +617,25 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 			samples[r] = os.monotonic_nanoseconds() - start_w2
 		}
 		st_w2a := compute_stats(samples[:])
-		args_w2a := [4]format.Value{
-			format.value(qprof.cache_l2_hits),
-			format.value(qprof.cache_l2_misses),
-			format.value(f64(st_w2a.min_ns) / 1e6),
-			format.value(f64(st_w2a.median_ns) / 1e6),
-		}
-		measure_print(arena, "W2a_incremental_unaffected: l2_hits={0} l2_misses={1} min={2:.4f} ms median={3:.4f} ms\n", args_w2a[:])
+		measure_print(
+			"W2a_incremental_unaffected: l2_hits={0} l2_misses={1} min={2:.4f} ms median={3:.4f} ms\n",
+			qprof.cache_l2_hits,
+			qprof.cache_l2_misses,
+			f64(st_w2a.min_ns) / 1e6,
+			f64(st_w2a.median_ns) / 1e6,
+		)
 
 		qprof = {}
 		start_w2b := os.monotonic_nanoseconds()
 		w2b_n, w2b_ok := evaluator.query_cache_evaluate_to_buffer(qcache, ws, root_src, "outputs.app_42", qcfg, out_buf)
 		w2b_ns := os.monotonic_nanoseconds() - start_w2b
-		args_w2b := [4]format.Value{
-			format.value(w2b_ok),
-			format.value(w2b_n),
-			format.value(qprof.cache_l1_hits),
-			format.value(f64(w2b_ns) / 1e6),
-		}
-		measure_print(arena, "W2b_incremental_leaf_edit: ok={0} written={1} l1_hits={2} time={3:.4f} ms\n", args_w2b[:])
+		measure_print(
+			"W2b_incremental_leaf_edit: ok={0} written={1} l1_hits={2} time={3:.4f} ms\n",
+			w2b_ok,
+			w2b_n,
+			qprof.cache_l1_hits,
+			f64(w2b_ns) / 1e6,
+		)
 
 		for name, idx in fmap.names {
 			if name == "app_000.lex" {
@@ -651,13 +647,13 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 		start_w2c := os.monotonic_nanoseconds()
 		w2c_n, w2c_ok := evaluator.query_cache_evaluate_to_buffer(qcache, ws, root_src, "outputs.app_0", qcfg, out_buf)
 		w2c_ns := os.monotonic_nanoseconds() - start_w2c
-		args_w2c := [4]format.Value{
-			format.value(w2c_ok),
-			format.value(w2c_n),
-			format.value(qprof.cache_l2_hits),
-			format.value(f64(w2c_ns) / 1e6),
-		}
-		measure_print(arena, "W2c_incremental_early_cutoff: ok={0} written={1} l2_hits={2} time={3:.4f} ms\n", args_w2c[:])
+		measure_print(
+			"W2c_incremental_early_cutoff: ok={0} written={1} l2_hits={2} time={3:.4f} ms\n",
+			w2c_ok,
+			w2c_n,
+			qprof.cache_l2_hits,
+			f64(w2c_ns) / 1e6,
+		)
 	}
 
 	// ---- W3: 10,000 console lines
@@ -683,11 +679,11 @@ lex_measure_suite :: proc(t: ^testing.T, arena: ^memory.Arena) {
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
 		st := compute_stats(samples[:])
-		args := [3]format.Value{
-			format.value(ok_count),
-			format.value(f64(st.min_ns) / 1e6),
-			format.value(f64(st.median_ns) / 1e6),
-		}
-		measure_print(arena, "W3_console_hot_path: ok={0}/10000 min={1:.3f} ms median={2:.3f} ms\n", args[:])
+		measure_print(
+			"W3_console_hot_path: ok={0}/10000 min={1:.3f} ms median={2:.3f} ms\n",
+			ok_count,
+			f64(st.min_ns) / 1e6,
+			f64(st.median_ns) / 1e6,
+		)
 	}
 }

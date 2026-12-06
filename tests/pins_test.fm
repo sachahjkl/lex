@@ -33,16 +33,16 @@ hash_is_zero :: proc(h: blake3.Hash) -> bool {
 }
 
 repeat_byte :: proc(arena: ^memory.Arena, ch: u8, count: int) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_repeated(&b, ch, count)
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_repeated(&b, ch, count)
+	return strings.to_string(&b)
 }
 
 concat2 :: proc(arena: ^memory.Arena, a: string, b: string) -> string {
-	sb := strings.builder_make(arena)
-	_ = strings.builder_append_string(&sb, a)
-	_ = strings.builder_append_string(&sb, b)
-	return strings.builder_to_string(&sb)
+	sb := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&sb, a)
+	_, _ = strings.builder_write_string(&sb, b)
+	return strings.to_string(&sb)
 }
 
 test_output :: proc(arena: ^memory.Arena, list: []Test_Pin) -> []u8 {
@@ -146,7 +146,7 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	problem = read_refusal(test_output(arena, p_wkc[:]))
 	testing.expect(t, problem.refusal == .Field_Wrong_Kind && problem.field == "commit")
 
-	upper_commit, _ := strings.ascii_upper(arena, COMMIT_A)
+	upper_commit, _ := strings.to_upper(COMMIT_A, memory.arena_allocator(arena))
 	bad_commits := [3]string{COMMIT_A[:39], concat2(arena, COMMIT_A, "0"), upper_commit}
 	for commit in bad_commits {
 		entry := [1]Test_Pin{{name = "lexpkgs", fields = good_fields(arena, commit)}}
@@ -345,17 +345,17 @@ pins_write_and_read_again :: proc(t: ^testing.T) {
 pins_at_their_bounds_fit_the_computed_sizes :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	list, _ := memory.arena_allocate_slice(arena, pins.Pin, pins.PINS_MOST)
 	for index in 0 ..< len(list) {
-		name_b := strings.builder_make(arena)
+		name_b := strings.builder_make(0, memory.arena_allocator(arena))
 		if index < 26 {
-			_ = strings.builder_append_repeated(&name_b, 'a', pins.NAME_BYTES_MOST - 2)
-			_ = strings.builder_append_byte(&name_b, '0')
-			_ = strings.builder_append_byte(&name_b, u8('a') + u8(index % 26))
+			_, _ = strings.builder_write_repeated(&name_b, 'a', pins.NAME_BYTES_MOST - 2)
+			_ = strings.builder_write_byte(&name_b, '0')
+			_ = strings.builder_write_byte(&name_b, u8('a') + u8(index % 26))
 		} else {
-			_ = strings.builder_append_repeated(&name_b, 'b', pins.NAME_BYTES_MOST - 2)
-			_ = strings.builder_append_byte(&name_b, '0')
-			_ = strings.builder_append_byte(&name_b, u8('a') + u8(index - 26))
+			_, _ = strings.builder_write_repeated(&name_b, 'b', pins.NAME_BYTES_MOST - 2)
+			_ = strings.builder_write_byte(&name_b, '0')
+			_ = strings.builder_write_byte(&name_b, u8('a') + u8(index - 26))
 		}
-		name := strings.builder_to_string(&name_b)
+		name := strings.to_string(&name_b)
 		address := concat2(arena, "https://", repeat_byte(arena, 'h', pins.ADDRESS_BYTES_MOST - len("https://")))
 		made, refusal, _ := pins.pin_make(name, address, COMMIT_A, TREE_A)
 		testing.expect_value(t, refusal, pins.Pins_Refusal.None)

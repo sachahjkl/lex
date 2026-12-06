@@ -26,10 +26,11 @@ style_resolve :: proc(arena: ^memory.Arena, mode: Color_Mode, stream_is_tty: boo
 		if arena != nil {
 			mark := memory.arena_mark(arena)
 			defer memory.arena_reset(arena, mark)
-			if val, found := os.environment_get(arena, "NO_COLOR"); found && len(val) > 0 {
+			alloc := memory.arena_allocator(arena)
+			if val, found := os.lookup_env("NO_COLOR", alloc); found && len(val) > 0 {
 				return Output_Style{ansi = false}
 			}
-			if term, found := os.environment_get(arena, "TERM"); found && term == "dumb" {
+			if term, found := os.lookup_env("TERM", alloc); found && term == "dumb" {
 				return Output_Style{ansi = false}
 			}
 		}
@@ -50,13 +51,13 @@ style_wrap :: proc(arena: ^memory.Arena, style: Output_Style, code: string, text
 	if !style.ansi || len(text) == 0 {
 		return text
 	}
-	builder := strings.builder_make(arena)
-	_ = strings.builder_append_string(&builder, "\x1b[")
-	_ = strings.builder_append_string(&builder, code)
-	_ = strings.builder_append_byte(&builder, 'm')
-	_ = strings.builder_append_string(&builder, text)
-	_ = strings.builder_append_string(&builder, "\x1b[0m")
-	return strings.builder_to_string(&builder)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, "\x1b[")
+	_, _ = strings.builder_write_string(&builder, code)
+	_ = strings.builder_write_byte(&builder, 'm')
+	_, _ = strings.builder_write_string(&builder, text)
+	_, _ = strings.builder_write_string(&builder, "\x1b[0m")
+	return strings.to_string(&builder)
 }
 
 style_heading :: proc(arena: ^memory.Arena, style: Output_Style, text: string) -> string {

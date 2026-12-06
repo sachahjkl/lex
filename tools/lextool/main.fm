@@ -3,6 +3,7 @@
 // Run from the repository root: ./build/lextool <command>
 #module lextool
 
+#import "base:target"
 #import "commands"
 #import "std:memory"
 #import "std:os"
@@ -32,7 +33,7 @@ build_cli :: proc(arena: ^memory.Arena, release: bool, target_windows: bool) -> 
 		commands.write_stderr("lextool: cannot create build/\n")
 		return false
 	}
-	out_name := "build/lex.exe" if (target_windows || os.USE_WINDOWS) else "build/lex"
+	out_name := "build/lex.exe" if (target_windows || target.OS == .Windows) else "build/lex"
 	commands.write_stdout("lextool: building ")
 	commands.write_stdout(out_name)
 	if release {
@@ -90,8 +91,8 @@ main :: proc() -> int {
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
 
-	args, args_ok := os.command_line_arguments(&arena)
-	if !args_ok || len(args) < 2 {
+	args, args_err := os.command_line_arguments(memory.arena_allocator(&arena))
+	if args_err != .None || len(args) < 2 {
 		commands.write_stderr(USAGE)
 		return 2
 	}

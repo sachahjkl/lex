@@ -1020,11 +1020,11 @@ items_of :: proc(arena: ^memory.Arena, run: ^Run, value: evaluator.Host_Value) -
 		return nil
 	}
 	vm_val := value.vm_value.kind == .List ? value.vm_value : evaluator.Value{kind = .List, data = u64(value.integer), meta = value.detail}
-	items := collections.array_make(arena, i64)
+	items := collections.array_make(i64, 0, memory.arena_allocator(arena))
 	for item in evaluator.list_items_of(&run.evaluation, vm_val) {
-		_ = collections.array_append(&items, evaluator.value_integer(item))
+		_ = collections.append(&items, evaluator.value_integer(item))
 	}
-	return collections.array_slice(&items)
+	return collections.to_slice(&items)
 }
 
 // Each refusal of the functions and the lists, at its place, with its

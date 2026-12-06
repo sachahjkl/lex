@@ -4,6 +4,7 @@
 // and LICENSE, and writes matching .sha256 checksum files into build/dist/.
 #module commands
 
+#import "base:target"
 #import "std:archive/compress"
 #import "std:crypto"
 encoding :: #import "std:encoding/base"
@@ -19,13 +20,14 @@ DIST_DIR            :: "build/dist"
 STAGE_DIR           :: "build/dist_stage"
 
 package_release :: proc(arena: ^memory.Arena) -> bool {
-	if os.path_exists(DIST_DIR) {
+	alloc := memory.arena_allocator(arena)
+	if os.exists(DIST_DIR) {
 		if !remove_tree(DIST_DIR) {
 			write_stderr("lextool: cannot clean build/dist\n")
 			return false
 		}
 	}
-	if os.path_exists(STAGE_DIR) {
+	if os.exists(STAGE_DIR) {
 		if !remove_tree(STAGE_DIR) {
 			write_stderr("lextool: cannot clean build/dist_stage\n")
 			return false
@@ -37,32 +39,30 @@ package_release :: proc(arena: ^memory.Arena) -> bool {
 	}
 	defer _ = remove_tree(STAGE_DIR)
 
-	bin_name := "lex.exe" if os.USE_WINDOWS else "lex"
-	staged_bin, sb_ok := path.join(arena, STAGE_DIR, bin_name)
-	if !sb_ok do return false
+	bin_name := "lex.exe" if target.OS == .Windows else "lex"
+	staged_bin := path.join(STAGE_DIR, bin_name, allocator = alloc)
+	if len(staged_bin) == 0 do return false
 
-	args := [1]format.Value{format.value(staged_bin)}
-	write_stdout_fmt(arena, "lextool: building release {}\n", args[:])
+	write_stdout_fmt("lextool: building release {}\n", staged_bin)
 
 	build_args := [4]string{"--out", STAGE_DIR, "build", "build.fm"}
 	if !run_formula(arena, true, build_args[:]) do return false
 
-	bin_bytes, bin_ok := os.read_entire_file(arena, staged_bin)
-	readme_bytes, readme_ok := os.read_entire_file(arena, "README.md")
-	license_bytes, lic_ok := os.read_entire_file(arena, "LICENSE")
-	if !bin_ok || !readme_ok || !lic_ok {
+	bin_bytes, bin_err := os.read_entire_file(staged_bin, alloc)
+	readme_bytes, readme_err := os.read_entire_file("README.md", alloc)
+	license_bytes, lic_err := os.read_entire_file("LICENSE", alloc)
+	if bin_err != .None || readme_err != .None || lic_err != .None {
 		write_stderr("lextool: cannot read staged release files\n")
 		return false
 	}
 
 	latest_name := "lex-linux-x64.tar.gz"
-	ver_args := [1]format.Value{format.value(LEX_RELEASE_VERSION)}
-	versioned_name, _ := format.format_arena(arena, "lex-{}-linux-x64.tar.gz", ver_args[:])
+	versioned_name := format.to_string("lex-{}-linux-x64.tar.gz", LEX_RELEASE_VERSION, allocator = alloc)
 	archive_bytes: []u8
 
-	#if os.USE_WINDOWS {
+	#if target.OS == .Windows {
 		latest_name = "lex-windows-x64.zip"
-		versioned_name, _ = format.format_arena(arena, "lex-{}-windows-x64.zip", ver_args[:])
+		versioned_name = format.to_string("lex-{}-windows-x64.zip", LEX_RELEASE_VERSION, allocator = alloc)
 		zw := zip.zip_writer_init(arena)
 		if zip.zip_write_entry(&zw, bin_name, bin_bytes) != .None ||
 		   zip.zip_write_entry(&zw, "README.md", readme_bytes) != .None ||
@@ -97,11 +97,11 @@ package_release :: proc(arena: ^memory.Arena) -> bool {
 		archive_bytes = gz_bytes
 	}
 
-	latest_path, lp_ok := path.join(arena, DIST_DIR, latest_name)
-	versioned_path, vp_ok := path.join(arena, DIST_DIR, versioned_name)
-	if !lp_ok || !vp_ok do return false
+	latest_path := path.join(DIST_DIR, latest_name, allocator = alloc)
+	versioned_path := path.join(DIST_DIR, versioned_name, allocator = alloc)
+	if len(latest_path) == 0 || len(versioned_path) == 0 do return false
 
-	if !os.write_entire_file(latest_path, archive_bytes) || !os.write_entire_file(versioned_path, archive_bytes) {
+	if os.write_entire_file(latest_path, archive_bytes) != .None || os.write_entire_file(versioned_path, archive_bytes) != .None {
 		write_stderr("lextool: failed to write release archives\n")
 		return false
 	}
@@ -109,29 +109,26 @@ package_release :: proc(arena: ^memory.Arena) -> bool {
 	if !write_sha256_file(arena, latest_path, latest_name, archive_bytes) do return false
 	if !write_sha256_file(arena, versioned_path, versioned_name, archive_bytes) do return false
 
-	done_args := [3]format.Value{format.value(latest_name), format.value(versioned_name), format.value(DIST_DIR)}
-	write_stdout_fmt(arena, "lextool: packaged {} and {} in {}\n", done_args[:])
+	write_stdout_fmt("lextool: packaged {} and {} in {}\n", latest_name, versioned_name, DIST_DIR)
 	return true
 }
 
 @(private = "file")
 write_sha256_file :: proc(arena: ^memory.Arena, archive_path: string, archive_name: string, archive_bytes: []u8) -> bool {
+	alloc := memory.arena_allocator(arena)
 	digest := crypto.sha256_hash(archive_bytes)
 	hex_buf: [64]u8
-	hex_slice, hex_err := encoding.hex_encode(hex_buf[:], digest[:])
+	hex_slice, hex_err := encoding.hex_encode_into(hex_buf[:], digest[:])
 	if hex_err != .None {
 		return false
 	}
-	line_args := [2]format.Value{format.value(transmute(string)hex_slice), format.value(archive_name)}
-	line, l_ok := format.format_arena(arena, "{}  {}\n", line_args[:])
-	if !l_ok do return false
+	line := format.to_string("{}  {}\n", transmute(string)hex_slice, archive_name, allocator = alloc)
+	if len(line) == 0 do return false
 
-	sha_args := [1]format.Value{format.value(archive_path)}
-	sha_path, p_ok := format.format_arena(arena, "{}.sha256", sha_args[:])
-	if !p_ok do return false
-	if !os.write_entire_file(sha_path, transmute([]u8)line) {
-		err_args := [1]format.Value{format.value(sha_path)}
-		write_stderr_fmt(arena, "lextool: cannot write {}\n", err_args[:])
+	sha_path := format.to_string("{}.sha256", archive_path, allocator = alloc)
+	if len(sha_path) == 0 do return false
+	if os.write_entire_file(sha_path, transmute([]u8)line) != .None {
+		write_stderr_fmt("lextool: cannot write {}\n", sha_path)
 		return false
 	}
 	return true

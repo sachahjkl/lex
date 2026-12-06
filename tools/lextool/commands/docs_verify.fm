@@ -11,7 +11,8 @@
 #import "lex:driver"
 
 docs_verify :: proc(arena: ^memory.Arena) -> bool {
-	html_files := collections.array_make(arena, string)
+	alloc := memory.arena_allocator(arena)
+	html_files := collections.array_make(string, 0, alloc)
 	if !site_collect_html_files(arena, SITE_SOURCE, SITE_SOURCE, &html_files) {
 		return false
 	}
@@ -19,13 +20,12 @@ docs_verify :: proc(arena: ^memory.Arena) -> bool {
 	verified := 0
 	ok := true
 
-	for rel in collections.array_slice(&html_files) {
-		full, j_ok := path.join(arena, SITE_SOURCE, rel)
-		if !j_ok do return false
-		raw, read_ok := os.read_entire_file(arena, full)
-		if !read_ok {
-			args := [1]format.Value{format.value(full)}
-			write_stderr_fmt(arena, "lextool: docs_verify: cannot read {}\n", args[:])
+	for rel in collections.to_slice(&html_files) {
+		full := path.join(SITE_SOURCE, rel, allocator = alloc)
+		if len(full) == 0 do return false
+		raw, read_err := os.read_entire_file(full, alloc)
+		if read_err != .None {
+			write_stderr_fmt("lextool: docs_verify: cannot read {}\n", full)
 			return false
 		}
 		count, page_ok := verify_html_examples(arena, full, transmute(string)raw)
@@ -35,12 +35,11 @@ docs_verify :: proc(arena: ^memory.Arena) -> bool {
 		}
 	}
 
-	skill_path, sp_ok := path.join(arena, SITE_SOURCE, "SKILL.md")
-	if !sp_ok do return false
-	skill_raw, skill_ok_read := os.read_entire_file(arena, skill_path)
-	if !skill_ok_read {
-		args := [1]format.Value{format.value(skill_path)}
-		write_stderr_fmt(arena, "lextool: docs_verify: cannot read {}\n", args[:])
+	skill_path := path.join(SITE_SOURCE, "SKILL.md", allocator = alloc)
+	if len(skill_path) == 0 do return false
+	skill_raw, skill_read_err := os.read_entire_file(skill_path, alloc)
+	if skill_read_err != .None {
+		write_stderr_fmt("lextool: docs_verify: cannot read {}\n", skill_path)
 		return false
 	}
 	skill_count, skill_ok := verify_skill_examples(arena, skill_path, transmute(string)skill_raw)
@@ -54,17 +53,15 @@ docs_verify :: proc(arena: ^memory.Arena) -> bool {
 		return false
 	}
 	if ok {
-		args := [1]format.Value{format.value(verified)}
-		write_stdout_fmt(arena, "lextool: docs_verify: verified {} Lex examples against the real evaluator\n", args[:])
+		write_stdout_fmt("lextool: docs_verify: verified {} Lex examples against the real evaluator\n", verified)
 	}
 	return ok
 }
 
 @(private = "file")
 extract_attr :: proc(arena: ^memory.Arena, tag_attrs: string, attr_name: string) -> (val: string, found: bool) {
-	needle_args := [1]format.Value{format.value(attr_name)}
-	needle, n_ok := format.format_arena(arena, "{}=\"", needle_args[:])
-	if !n_ok do return "", false
+	needle := format.to_string("{}=\"", attr_name, allocator = memory.arena_allocator(arena))
+	if len(needle) == 0 do return "", false
 	pos := strings.index_string(tag_attrs, needle)
 	if pos < 0 {
 		return "", false
@@ -109,12 +106,10 @@ verify_html_examples :: proc(arena: ^memory.Arena, file_path: string, html: stri
 		if check_fmt, has_fmt := extract_attr(arena, attrs, "data-check-fmt"); has_fmt && check_fmt == "true" {
 			formatted, fmt_err := driver.format_source_string(arena, code)
 			if fmt_err != .None {
-				args := [2]format.Value{format.value(file_path), format.value(code)}
-				write_stderr_fmt(arena, "lextool: docs_verify: {}: format error on:\n{}\n", args[:])
+				write_stderr_fmt("lextool: docs_verify: {}: format error on:\n{}\n", file_path, code)
 				ok = false
 			} else if trim_right_byte(formatted, '\n') != trim_right_byte(code, '\n') {
-				args := [3]format.Value{format.value(file_path), format.value(code), format.value(formatted)}
-				write_stderr_fmt(arena, "lextool: docs_verify: {}: example is not canonically formatted:\n--- got ---\n{}\n--- expected ---\n{}\n", args[:])
+				write_stderr_fmt("lextool: docs_verify: {}: example is not canonically formatted:\n--- got ---\n{}\n--- expected ---\n{}\n", file_path, code, formatted)
 				ok = false
 			}
 		}
@@ -122,12 +117,10 @@ verify_html_examples :: proc(arena: ^memory.Arena, file_path: string, html: stri
 		if expected, has_exp := extract_attr(arena, attrs, "data-expect"); has_exp {
 			got, problem := driver.eval_source_to_text(arena, file_path, code, ".", .Lex, "")
 			if len(problem) != 0 {
-				args := [3]format.Value{format.value(file_path), format.value(problem), format.value(code)}
-				write_stderr_fmt(arena, "lextool: docs_verify: {}: evaluation failed: {}\nsource:\n{}\n", args[:])
+				write_stderr_fmt("lextool: docs_verify: {}: evaluation failed: {}\nsource:\n{}\n", file_path, problem, code)
 				ok = false
 			} else if got != expected {
-				args := [4]format.Value{format.value(file_path), format.value(expected), format.value(got), format.value(code)}
-				write_stderr_fmt(arena, "lextool: docs_verify: {}: output mismatch\n  expected: {}\n  actual:   {}\n  source:   {}\n", args[:])
+				write_stderr_fmt("lextool: docs_verify: {}: output mismatch\n  expected: {}\n  actual:   {}\n  source:   {}\n", file_path, expected, got, code)
 				ok = false
 			}
 			verified += 1
@@ -136,12 +129,10 @@ verify_html_examples :: proc(arena: ^memory.Arena, file_path: string, html: stri
 		if expected_json, has_json := extract_attr(arena, attrs, "data-expect-json"); has_json {
 			got, problem := driver.eval_source_to_text(arena, file_path, code, ".", .Json, "")
 			if len(problem) != 0 {
-				args := [3]format.Value{format.value(file_path), format.value(problem), format.value(code)}
-				write_stderr_fmt(arena, "lextool: docs_verify: {}: JSON evaluation failed: {}\nsource:\n{}\n", args[:])
+				write_stderr_fmt("lextool: docs_verify: {}: JSON evaluation failed: {}\nsource:\n{}\n", file_path, problem, code)
 				ok = false
 			} else if got != expected_json {
-				args := [3]format.Value{format.value(file_path), format.value(expected_json), format.value(got)}
-				write_stderr_fmt(arena, "lextool: docs_verify: {}: JSON output mismatch\n  expected: {}\n  actual:   {}\n", args[:])
+				write_stderr_fmt("lextool: docs_verify: {}: JSON output mismatch\n  expected: {}\n  actual:   {}\n", file_path, expected_json, got)
 				ok = false
 			}
 			verified += 1
@@ -168,31 +159,28 @@ verify_skill_examples :: proc(arena: ^memory.Arena, file_path: string, md: strin
 		expected := strings.trim_space(line[prefix_len:len(line) - len("-->")])
 		i += 1
 		if i >= len(lines) || strings.trim_space(lines[i]) != "```lex" {
-			args := [2]format.Value{format.value(file_path), format.value(i + 1)}
-			write_stderr_fmt(arena, "lextool: docs_verify: {}:{}: expected ```lex fence after marker\n", args[:])
+			write_stderr_fmt("lextool: docs_verify: {}:{}: expected ```lex fence after marker\n", file_path, i + 1)
 			ok = false
 			continue
 		}
 		i += 1
 		mark := memory.arena_mark(arena)
-		code_b := strings.builder_make(arena)
+		code_b := strings.builder_make(0, memory.arena_allocator(arena))
 		for i < len(lines) && strings.trim_space(lines[i]) != "```" {
 			if code_b.length > 0 {
-				_ = strings.builder_append_byte(&code_b, '\n')
+				_ = strings.builder_write_byte(&code_b, '\n')
 			}
-			_ = strings.builder_append_string(&code_b, lines[i])
+			_, _ = strings.builder_write_string(&code_b, lines[i])
 			i += 1
 		}
-		code := strings.builder_to_string(&code_b)
+		code := strings.to_string(&code_b)
 		form := driver.Value_Form.Json if is_json else driver.Value_Form.Lex
 		got, problem := driver.eval_source_to_text(arena, file_path, code, ".", form, "")
 		if len(problem) != 0 {
-			args := [3]format.Value{format.value(file_path), format.value(problem), format.value(code)}
-			write_stderr_fmt(arena, "lextool: docs_verify: {}: SKILL.md example failed: {}\nsource:\n{}\n", args[:])
+			write_stderr_fmt("lextool: docs_verify: {}: SKILL.md example failed: {}\nsource:\n{}\n", file_path, problem, code)
 			ok = false
 		} else if got != expected {
-			args := [3]format.Value{format.value(file_path), format.value(expected), format.value(got)}
-			write_stderr_fmt(arena, "lextool: docs_verify: {}: SKILL.md mismatch\n  expected: {}\n  actual:   {}\n", args[:])
+			write_stderr_fmt("lextool: docs_verify: {}: SKILL.md mismatch\n  expected: {}\n  actual:   {}\n", file_path, expected, got)
 			ok = false
 		}
 		memory.arena_reset(arena, mark)

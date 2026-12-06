@@ -61,10 +61,8 @@ interner_dedup_and_clear :: proc(t: ^testing.T) {
 	name_buf: [32]u8
 	ids: [400]parser.Sym_Id
 	for i in 0 ..< 400 {
-		args := [1]format.Value{format.value(i)}
-		written, fmt_ok := format.format_slice(name_buf[:], "field_{0:04d}", args[:])
-		testing.expect(t, fmt_ok)
-		name := string(written)
+		name, fmt_err := format.to_buffer(name_buf[:], "field_{0:04d}", i)
+		testing.expect(t, fmt_err == .None)
 		id, ok_i := parser.intern(&in1, name)
 		testing.expect(t, ok_i)
 		ids[i] = id
@@ -73,10 +71,8 @@ interner_dedup_and_clear :: proc(t: ^testing.T) {
 
 	// Lookup and re-intern must return identical Sym_Id and exact UTF-8 bytes.
 	for i in 0 ..< 400 {
-		args := [1]format.Value{format.value(i)}
-		written, fmt_ok := format.format_slice(name_buf[:], "field_{0:04d}", args[:])
-		testing.expect(t, fmt_ok)
-		name := string(written)
+		name, fmt_err := format.to_buffer(name_buf[:], "field_{0:04d}", i)
+		testing.expect(t, fmt_err == .None)
 		id, ok_i := parser.intern(&in1, name)
 		testing.expect(t, ok_i && id == ids[i])
 		looked, found := parser.intern_lookup(&in1, name)

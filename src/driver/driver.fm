@@ -44,12 +44,13 @@ import_load_path :: proc "contextless" (data: rawptr, rel_path: string) -> (stri
 	}
 	ctx := context_default()
 	push_context ctx {
-		full_path, join_ok := path.join(folder_state.arena, folder_state.folder, rel_path)
-		if !join_ok {
+		alloc := memory.arena_allocator(folder_state.arena)
+		full_path := path.join(folder_state.folder, rel_path, allocator = alloc)
+		if len(full_path) == 0 {
 			return "", false
 		}
-		bytes, read_ok := os.read_entire_file(folder_state.arena, full_path)
-		if !read_ok {
+		bytes, read_err := os.read_entire_file(full_path, alloc)
+		if read_err != .None {
 			return "", false
 		}
 		return transmute(string)bytes, true
@@ -110,22 +111,17 @@ eval_source_to_text :: proc(
 	if len(err) != 0 {
 		return "", err
 	}
-	builder := strings.builder_make(arena)
 	init_cap := max(len(out) * 2, 256)
-	if init_buf, init_ok := memory.arena_allocate_bytes_uninitialized(arena, init_cap, 1); init_ok {
-		builder.data = raw_data(init_buf)
-		builder.capacity = init_cap
-	}
+	builder := strings.builder_make(init_cap, memory.arena_allocator(arena))
 	write_err := lex_write_output(arena, &builder, out, form)
 	if len(write_err) != 0 {
-		args := [2]format.Value{format.value(name), format.value(write_err)}
-		msg, ok := format.format_arena(arena, "{}: cannot format value: {}", args[:])
-		if !ok {
+		msg := format.to_string("{}: cannot format value: {}", name, write_err, allocator = memory.arena_allocator(arena))
+		if len(msg) == 0 {
 			return "", "cannot format value"
 		}
 		return "", msg
 	}
-	return strings.builder_to_string(&builder), ""
+	return strings.to_string(&builder), ""
 }
 
 evaluate_source :: proc(
@@ -136,8 +132,13 @@ evaluate_source :: proc(
 	field_path: string = "",
 ) -> (out: []u8, refusal: string) {
 	if len(source) > lex_parser.DECLARATION_TEXT_BYTES_MOST {
-		args := [3]format.Value{format.value(name), format.value(len(source)), format.value(lex_parser.DECLARATION_TEXT_BYTES_MOST)}
-		msg, _ := format.format_arena(arena, "{}: input size {} exceeds declaration limit of {} bytes", args[:])
+		msg := format.to_string(
+			"{}: input size {} exceeds declaration limit of {} bytes",
+			name,
+			len(source),
+			lex_parser.DECLARATION_TEXT_BYTES_MOST,
+			allocator = memory.arena_allocator(arena),
+		)
 		return nil, msg
 	}
 	imp := Import_Folder{folder = folder, arena = arena}
@@ -189,8 +190,7 @@ evaluate_source :: proc(
 			if !pool_ok {
 				_ = os.memory_free(ws_slab)
 				memory.arena_reset(arena, out_mark)
-				args := [1]format.Value{format.value(name)}
-				msg, _ := format.format_arena(arena, "{}: cannot allocate evaluator pools", args[:])
+				msg := format.to_string("{}: cannot allocate evaluator pools", name, allocator = memory.arena_allocator(arena))
 				return nil, msg
 			}
 			ws_os_slab = ws_slab
@@ -209,8 +209,7 @@ evaluate_source :: proc(
 			if len(ws_os_slab) > 0 do _ = os.memory_free(ws_os_slab)
 			memory.arena_reset(arena, out_mark)
 			if output_bytes >= LEX_EVAL_OUTPUT_BYTES_MOST {
-				args := [2]format.Value{format.value(name), format.value(LEX_EVAL_OUTPUT_BYTES_MOST)}
-				msg, _ := format.format_arena(arena, "{}: evaluated output exceeds {} bytes", args[:])
+				msg := format.to_string("{}: evaluated output exceeds {} bytes", name, LEX_EVAL_OUTPUT_BYTES_MOST, allocator = memory.arena_allocator(arena))
 				return nil, msg
 			}
 			output_bytes = min(output_bytes * 2, LEX_EVAL_OUTPUT_BYTES_MOST)
@@ -275,31 +274,27 @@ output_refusal_name :: proc "contextless" (refusal: declaration_eval.Output_Refu
 
 @(private = "file")
 output_refusal_message :: proc(arena: ^memory.Arena, name: string, refusal: declaration_eval.Output_Refusal) -> string {
-	args := [2]format.Value{format.value(name), format.value(output_refusal_name(refusal))}
-	msg, ok := format.format_arena(arena, "{}: canonical output validation failed ({})", args[:])
-	if !ok {
+	msg := format.to_string("{}: canonical output validation failed ({})", name, output_refusal_name(refusal), allocator = memory.arena_allocator(arena))
+	if len(msg) == 0 {
 		return "canonical output validation failed"
 	}
 	return msg
 }
 
 refusal_sentence :: proc(arena: ^memory.Arena, name: string, header: declaration_eval.Output_Header, detail: string) -> string {
+	alloc := memory.arena_allocator(arena)
 	place := name
 	if header.line != 0 {
-		place_args := [3]format.Value{format.value(name), format.value(header.line), format.value(header.column)}
-		if formatted_place, ok := format.format_arena(arena, "{}:{}:{}", place_args[:]); ok {
+		formatted_place := format.to_string("{}:{}:{}", name, header.line, header.column, allocator = alloc)
+		if len(formatted_place) != 0 {
 			place = formatted_place
 		}
 	}
 	cause := failure_kind_words(header.failure_kind)
 	if len(detail) == 0 {
-		args := [2]format.Value{format.value(place), format.value(cause)}
-		msg, _ := format.format_arena(arena, "{}: {}", args[:])
-		return msg
+		return format.to_string("{}: {}", place, cause, allocator = alloc)
 	}
-	args := [3]format.Value{format.value(place), format.value(cause), format.value(detail)}
-	msg, _ := format.format_arena(arena, "{}: {} ({})", args[:])
-	return msg
+	return format.to_string("{}: {} ({})", place, cause, detail, allocator = alloc)
 }
 
 failure_kind_words :: proc "contextless" (kind: declaration_eval.Failure_Kind) -> string {
@@ -362,7 +357,7 @@ failure_kind_words :: proc "contextless" (kind: declaration_eval.Failure_Kind) -
 	return "unknown evaluation failure"
 }
 
-lex_write_output :: proc(arena: ^memory.Arena, builder: ^strings.String_Builder, out: []u8, form: Value_Form) -> (problem: string) {
+lex_write_output :: proc(arena: ^memory.Arena, builder: ^strings.Builder, out: []u8, form: Value_Form) -> (problem: string) {
 	header, reader, refusal := declaration_eval.output_read_header(out)
 	if refusal != .None {
 		return lex_read_problem(arena, refusal)
@@ -379,9 +374,8 @@ lex_write_output :: proc(arena: ^memory.Arena, builder: ^strings.String_Builder,
 
 @(private = "file")
 lex_read_problem :: proc(arena: ^memory.Arena, refusal: declaration_eval.Output_Refusal) -> string {
-	args := [1]format.Value{format.value(output_refusal_name(refusal))}
-	msg, ok := format.format_arena(arena, "the canonical output is refused by its reader ({})", args[:])
-	if !ok {
+	msg := format.to_string("the canonical output is refused by its reader ({})", output_refusal_name(refusal), allocator = memory.arena_allocator(arena))
+	if len(msg) == 0 {
 		return "the canonical output is refused by its reader"
 	}
 	return msg
@@ -389,15 +383,13 @@ lex_read_problem :: proc(arena: ^memory.Arena, refusal: declaration_eval.Output_
 
 lex_write_value :: proc(
 	arena:   ^memory.Arena,
-	builder: ^strings.String_Builder,
+	builder: ^strings.Builder,
 	reader:  ^declaration_eval.Output_Reader,
 	depth:   int,
 	form:    Value_Form,
 ) -> (problem: string) {
 	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
-		args := [1]format.Value{format.value(declaration_eval.OUTPUT_DEPTH_LIMIT)}
-		msg, _ := format.format_arena(arena, "the value nests deeper than {} levels", args[:])
-		return msg
+		return format.to_string("the value nests deeper than {} levels", declaration_eval.OUTPUT_DEPTH_LIMIT, allocator = memory.arena_allocator(arena))
 	}
 	tag, tag_refusal := declaration_eval.output_read_tag(reader)
 	if tag_refusal != .None {
@@ -412,14 +404,14 @@ lex_write_value :: proc(
 		switch form {
 		case .Json:
 			if value >= -JSON_EXACT_INTEGER_MOST && value <= JSON_EXACT_INTEGER_MOST {
-				_ = strings.builder_append_int(builder, value)
+				_, _ = strings.builder_write_i64(builder, value)
 			} else {
-				_ = strings.builder_append_string(builder, "{\"$integer\":\"")
-				_ = strings.builder_append_int(builder, value)
-				_ = strings.builder_append_string(builder, "\"}")
+				_, _ = strings.builder_write_string(builder, "{\"$integer\":\"")
+				_, _ = strings.builder_write_i64(builder, value)
+				_, _ = strings.builder_write_string(builder, "\"}")
 			}
 		case .Lex:
-			_ = strings.builder_append_int(builder, value)
+			_, _ = strings.builder_write_i64(builder, value)
 		}
 	case .Integer_Unit:
 		value, unit, refusal := declaration_eval.output_read_integer_unit(reader)
@@ -432,15 +424,15 @@ lex_write_value :: proc(
 		}
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "{\"$integer\":\"")
-			_ = strings.builder_append_int(builder, value)
-			_ = strings.builder_append_string(builder, "\",\"$unit\":\"")
-			_ = strings.builder_append_string(builder, unit_name)
-			_ = strings.builder_append_string(builder, "\"}")
+			_, _ = strings.builder_write_string(builder, "{\"$integer\":\"")
+			_, _ = strings.builder_write_i64(builder, value)
+			_, _ = strings.builder_write_string(builder, "\",\"$unit\":\"")
+			_, _ = strings.builder_write_string(builder, unit_name)
+			_, _ = strings.builder_write_string(builder, "\"}")
 		case .Lex:
-			_ = strings.builder_append_int(builder, value)
-			_ = strings.builder_append_byte(builder, ' ')
-			_ = strings.builder_append_string(builder, unit_name)
+			_, _ = strings.builder_write_i64(builder, value)
+			_ = strings.builder_write_byte(builder, ' ')
+			_, _ = strings.builder_write_string(builder, unit_name)
 		}
 	case .Boolean:
 		value, refusal := declaration_eval.output_read_u8(reader)
@@ -450,7 +442,7 @@ lex_write_value :: proc(
 		if value > 1 {
 			return lex_read_problem(arena, .Bad_Boolean)
 		}
-		_ = strings.builder_append_string(builder, "true" if value == 1 else "false")
+		_, _ = strings.builder_write_string(builder, "true" if value == 1 else "false")
 	case .Text:
 		text, refusal := declaration_eval.output_read_string(reader)
 		if refusal != .None {
@@ -464,12 +456,12 @@ lex_write_value :: proc(
 		}
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "{\"$member\":")
+			_, _ = strings.builder_write_string(builder, "{\"$member\":")
 			write_text(builder, name, .Json)
-			_ = strings.builder_append_byte(builder, '}')
+			_ = strings.builder_write_byte(builder, '}')
 		case .Lex:
-			_ = strings.builder_append_byte(builder, '.')
-			_ = strings.builder_append_string(builder, name)
+			_ = strings.builder_write_byte(builder, '.')
+			_, _ = strings.builder_write_string(builder, name)
 		}
 	case .Hash, .Module_Ref, .Tree_Ref:
 		hash, refusal := declaration_eval.output_read_hash(reader)
@@ -484,19 +476,19 @@ lex_write_value :: proc(
 		}
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "{\"$")
-			_ = strings.builder_append_string(builder, tag_name)
-			_ = strings.builder_append_string(builder, "\":\"")
+			_, _ = strings.builder_write_string(builder, "{\"$")
+			_, _ = strings.builder_write_string(builder, tag_name)
+			_, _ = strings.builder_write_string(builder, "\":\"")
 			write_hash(builder, hash)
-			_ = strings.builder_append_string(builder, "\"}")
+			_, _ = strings.builder_write_string(builder, "\"}")
 		case .Lex:
 			if tag != .Hash {
-				_ = strings.builder_append_string(builder, tag_name)
-				_ = strings.builder_append_byte(builder, '(')
+				_, _ = strings.builder_write_string(builder, tag_name)
+				_ = strings.builder_write_byte(builder, '(')
 			}
 			write_hash(builder, hash)
 			if tag != .Hash {
-				_ = strings.builder_append_byte(builder, ')')
+				_ = strings.builder_write_byte(builder, ')')
 			}
 		}
 	case .Follow_Ref:
@@ -510,17 +502,17 @@ lex_write_value :: proc(
 		}
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "{\"$follow\":{\"name\":")
+			_, _ = strings.builder_write_string(builder, "{\"$follow\":{\"name\":")
 			write_text(builder, name, .Json)
-			_ = strings.builder_append_string(builder, ",\"publisher\":\"")
+			_, _ = strings.builder_write_string(builder, ",\"publisher\":\"")
 			write_hash(builder, publisher)
-			_ = strings.builder_append_string(builder, "\"}}")
+			_, _ = strings.builder_write_string(builder, "\"}}")
 		case .Lex:
-			_ = strings.builder_append_string(builder, "follow(publisher = ")
+			_, _ = strings.builder_write_string(builder, "follow(publisher = ")
 			write_hash(builder, publisher)
-			_ = strings.builder_append_string(builder, ", name = ")
+			_, _ = strings.builder_write_string(builder, ", name = ")
 			write_text(builder, name, .Lex)
-			_ = strings.builder_append_byte(builder, ')')
+			_ = strings.builder_write_byte(builder, ')')
 		}
 	case .Store_Ref:
 		name, name_refusal := declaration_eval.output_read_string(reader)
@@ -533,11 +525,11 @@ lex_write_value :: proc(
 		}
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "{\"$store\":{\"name\":")
+			_, _ = strings.builder_write_string(builder, "{\"$store\":{\"name\":")
 			write_text(builder, name, .Json)
-			_ = strings.builder_append_string(builder, ",\"rights\":[")
+			_, _ = strings.builder_write_string(builder, ",\"rights\":[")
 		case .Lex:
-			_ = strings.builder_append_string(builder, "store(")
+			_, _ = strings.builder_write_string(builder, "store(")
 			write_text(builder, name, .Lex)
 		}
 		for index in 0 ..< right_count {
@@ -548,15 +540,15 @@ lex_write_value :: proc(
 			switch form {
 			case .Json:
 				if index > 0 {
-					_ = strings.builder_append_byte(builder, ',')
+					_ = strings.builder_write_byte(builder, ',')
 				}
 				write_text(builder, right, .Json)
 			case .Lex:
-				_ = strings.builder_append_string(builder, ", ." if index == 0 else " | .")
-				_ = strings.builder_append_string(builder, right)
+				_, _ = strings.builder_write_string(builder, ", ." if index == 0 else " | .")
+				_, _ = strings.builder_write_string(builder, right)
 			}
 		}
-		_ = strings.builder_append_string(builder, "]}}" if form == .Json else ")")
+		_, _ = strings.builder_write_string(builder, "]}}" if form == .Json else ")")
 	case .Recipe_Ref:
 		recipe, recipe_refusal := declaration_eval.output_read_hash(reader)
 		if recipe_refusal != .None {
@@ -572,27 +564,27 @@ lex_write_value :: proc(
 		}
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "{\"$recipe\":{\"arguments\":")
+			_, _ = strings.builder_write_string(builder, "{\"$recipe\":{\"arguments\":")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
-			_ = strings.builder_append_string(builder, ",\"builder\":")
+			_, _ = strings.builder_write_string(builder, ",\"builder\":")
 			write_builder(builder, builder_hash, builder_entry, .Json)
-			_ = strings.builder_append_string(builder, ",\"recipe\":\"")
+			_, _ = strings.builder_write_string(builder, ",\"recipe\":\"")
 			write_hash(builder, recipe)
-			_ = strings.builder_append_string(builder, "\"}}")
+			_, _ = strings.builder_write_string(builder, "\"}}")
 		case .Lex:
-			_ = strings.builder_append_string(builder, "recipe(")
+			_, _ = strings.builder_write_string(builder, "recipe(")
 			write_hash(builder, recipe)
-			_ = strings.builder_append_string(builder, ", builder = ")
+			_, _ = strings.builder_write_string(builder, ", builder = ")
 			write_builder(builder, builder_hash, builder_entry, .Lex)
-			_ = strings.builder_append_string(builder, ", arguments = ")
+			_, _ = strings.builder_write_string(builder, ", arguments = ")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
-			_ = strings.builder_append_byte(builder, ')')
+			_ = strings.builder_write_byte(builder, ')')
 		}
 	case .Entry_Ref:
 		recipe, recipe_refusal := declaration_eval.output_read_hash(reader)
@@ -609,54 +601,52 @@ lex_write_value :: proc(
 		if refusal != .None {
 			return lex_read_problem(arena, refusal)
 		}
-		_ = strings.builder_append_byte(builder, '[')
+		_ = strings.builder_write_byte(builder, '[')
 		for index in 0 ..< count {
 			if index > 0 {
-				_ = strings.builder_append_string(builder, "," if form == .Json else ", ")
+				_, _ = strings.builder_write_string(builder, "," if form == .Json else ", ")
 			}
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
 		}
-		_ = strings.builder_append_byte(builder, ']')
+		_ = strings.builder_write_byte(builder, ']')
 	case .Record:
 		count, refusal := declaration_eval.output_read_u32(reader)
 		if refusal != .None {
 			return lex_read_problem(arena, refusal)
 		}
 		if count == 0 {
-			_ = strings.builder_append_string(builder, "{}")
+			_, _ = strings.builder_write_string(builder, "{}")
 			return ""
 		}
-		_ = strings.builder_append_string(builder, "{" if form == .Json else "{ ")
+		_, _ = strings.builder_write_string(builder, "{" if form == .Json else "{ ")
 		for index in 0 ..< count {
 			name, name_refusal := declaration_eval.output_read_string(reader)
 			if name_refusal != .None {
 				return lex_read_problem(arena, name_refusal)
 			}
 			if !is_lex_name(name) {
-				args := [1]format.Value{format.value(name)}
-				msg, _ := format.format_arena(arena, "the record field \"{}\" is not a Lex name", args[:])
-				return msg
+				return format.to_string("the record field \"{}\" is not a Lex name", name, allocator = memory.arena_allocator(arena))
 			}
 			if index > 0 {
-				_ = strings.builder_append_string(builder, "," if form == .Json else ", ")
+				_, _ = strings.builder_write_string(builder, "," if form == .Json else ", ")
 			}
 			switch form {
 			case .Json:
 				write_text(builder, name, .Json)
-				_ = strings.builder_append_byte(builder, ':')
+				_ = strings.builder_write_byte(builder, ':')
 			case .Lex:
-				_ = strings.builder_append_string(builder, name)
-				_ = strings.builder_append_string(builder, " = ")
+				_, _ = strings.builder_write_string(builder, name)
+				_, _ = strings.builder_write_string(builder, " = ")
 			}
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
 		}
-		_ = strings.builder_append_string(builder, "}" if form == .Json else " }")
+		_, _ = strings.builder_write_string(builder, "}" if form == .Json else " }")
 	case .Declaration_Ref:
 		tree_hash_val, tree_refusal := declaration_eval.output_read_hash(reader)
 		if tree_refusal != .None {
@@ -669,23 +659,23 @@ lex_write_value :: proc(
 		if override_count == 0 {
 			switch form {
 			case .Json:
-				_ = strings.builder_append_string(builder, "{\"$declaration\":\"")
+				_, _ = strings.builder_write_string(builder, "{\"$declaration\":\"")
 				write_hash(builder, tree_hash_val)
-				_ = strings.builder_append_string(builder, "\"}")
+				_, _ = strings.builder_write_string(builder, "\"}")
 			case .Lex:
-				_ = strings.builder_append_string(builder, "declaration(")
+				_, _ = strings.builder_write_string(builder, "declaration(")
 				write_hash(builder, tree_hash_val)
-				_ = strings.builder_append_byte(builder, ')')
+				_ = strings.builder_write_byte(builder, ')')
 			}
 			return ""
 		}
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "{\"$declaration\":{\"overrides\":[")
+			_, _ = strings.builder_write_string(builder, "{\"$declaration\":{\"overrides\":[")
 		case .Lex:
-			_ = strings.builder_append_string(builder, "declaration(")
+			_, _ = strings.builder_write_string(builder, "declaration(")
 			write_hash(builder, tree_hash_val)
-			_ = strings.builder_append_string(builder, ") with { ")
+			_, _ = strings.builder_write_string(builder, ") with { ")
 		}
 		for index in 0 ..< override_count {
 			override_path, path_refusal := declaration_eval.output_read_string(reader)
@@ -693,48 +683,48 @@ lex_write_value :: proc(
 				return lex_read_problem(arena, path_refusal)
 			}
 			if index > 0 {
-				_ = strings.builder_append_string(builder, "," if form == .Json else ", ")
+				_, _ = strings.builder_write_string(builder, "," if form == .Json else ", ")
 			}
 			switch form {
 			case .Json:
-				_ = strings.builder_append_string(builder, "{\"path\":")
+				_, _ = strings.builder_write_string(builder, "{\"path\":")
 				write_text(builder, override_path, .Json)
-				_ = strings.builder_append_string(builder, ",\"value\":")
+				_, _ = strings.builder_write_string(builder, ",\"value\":")
 			case .Lex:
-				_ = strings.builder_append_string(builder, override_path)
-				_ = strings.builder_append_string(builder, " = ")
+				_, _ = strings.builder_write_string(builder, override_path)
+				_, _ = strings.builder_write_string(builder, " = ")
 			}
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
 			if form == .Json {
-				_ = strings.builder_append_byte(builder, '}')
+				_ = strings.builder_write_byte(builder, '}')
 			}
 		}
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "],\"tree\":\"")
+			_, _ = strings.builder_write_string(builder, "],\"tree\":\"")
 			write_hash(builder, tree_hash_val)
-			_ = strings.builder_append_string(builder, "\"}}")
+			_, _ = strings.builder_write_string(builder, "\"}}")
 		case .Lex:
-			_ = strings.builder_append_string(builder, " }")
+			_, _ = strings.builder_write_string(builder, " }")
 		}
 	case .Plan, .Lexicon:
 		tag_name := "plan" if tag == .Plan else "lexicon"
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "{\"$")
-			_ = strings.builder_append_string(builder, tag_name)
-			_ = strings.builder_append_string(builder, "\":")
+			_, _ = strings.builder_write_string(builder, "{\"$")
+			_, _ = strings.builder_write_string(builder, tag_name)
+			_, _ = strings.builder_write_string(builder, "\":")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
-			_ = strings.builder_append_byte(builder, '}')
+			_ = strings.builder_write_byte(builder, '}')
 		case .Lex:
-			_ = strings.builder_append_string(builder, tag_name)
-			_ = strings.builder_append_byte(builder, ' ')
+			_, _ = strings.builder_write_string(builder, tag_name)
+			_ = strings.builder_write_byte(builder, ' ')
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
@@ -743,29 +733,29 @@ lex_write_value :: proc(
 	case .Described:
 		switch form {
 		case .Json:
-			_ = strings.builder_append_string(builder, "{\"$described\":{\"value\":")
+			_, _ = strings.builder_write_string(builder, "{\"$described\":{\"value\":")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
-			_ = strings.builder_append_string(builder, ",\"description\":")
+			_, _ = strings.builder_write_string(builder, ",\"description\":")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
-			_ = strings.builder_append_string(builder, "}}")
+			_, _ = strings.builder_write_string(builder, "}}")
 		case .Lex:
-			_ = strings.builder_append_string(builder, "described(")
+			_, _ = strings.builder_write_string(builder, "described(")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
-			_ = strings.builder_append_string(builder, ", ")
+			_, _ = strings.builder_write_string(builder, ", ")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
-			_ = strings.builder_append_byte(builder, ')')
+			_ = strings.builder_write_byte(builder, ')')
 		}
 	case .Flag_Set:
 		count, count_refusal := declaration_eval.output_read_u32(reader)
@@ -773,7 +763,7 @@ lex_write_value :: proc(
 			return lex_read_problem(arena, count_refusal)
 		}
 		if form == .Json {
-			_ = strings.builder_append_string(builder, "{\"$flag_set\":[")
+			_, _ = strings.builder_write_string(builder, "{\"$flag_set\":[")
 		}
 		for index in 0 ..< count {
 			name, name_refusal := declaration_eval.output_read_string(reader)
@@ -781,30 +771,30 @@ lex_write_value :: proc(
 				return lex_read_problem(arena, name_refusal)
 			}
 			if index > 0 {
-				_ = strings.builder_append_string(builder, "," if form == .Json else " | ")
+				_, _ = strings.builder_write_string(builder, "," if form == .Json else " | ")
 			}
 			if form == .Json {
 				write_text(builder, name, .Json)
 			} else {
-				_ = strings.builder_append_byte(builder, '.')
-				_ = strings.builder_append_string(builder, name)
+				_ = strings.builder_write_byte(builder, '.')
+				_, _ = strings.builder_write_string(builder, name)
 			}
 		}
 		if form == .Json {
-			_ = strings.builder_append_string(builder, "]}")
+			_, _ = strings.builder_write_string(builder, "]}")
 		}
 	}
 	return ""
 }
 
 @(private = "file")
-write_builder :: proc "contextless" (builder: ^strings.String_Builder, hash: blake3.Hash, entry: string, form: Value_Form) {
+write_builder :: proc(builder: ^strings.Builder, hash: blake3.Hash, entry: string, form: Value_Form) {
 	if len(entry) == 0 {
 		switch form {
 		case .Json:
-			_ = strings.builder_append_byte(builder, '"')
+			_ = strings.builder_write_byte(builder, '"')
 			write_hash(builder, hash)
-			_ = strings.builder_append_byte(builder, '"')
+			_ = strings.builder_write_byte(builder, '"')
 		case .Lex:
 			write_hash(builder, hash)
 		}
@@ -812,17 +802,17 @@ write_builder :: proc "contextless" (builder: ^strings.String_Builder, hash: bla
 	}
 	switch form {
 	case .Json:
-		_ = strings.builder_append_string(builder, "{\"$entry\":{\"name\":")
+		_, _ = strings.builder_write_string(builder, "{\"$entry\":{\"name\":")
 		write_text(builder, entry, .Json)
-		_ = strings.builder_append_string(builder, ",\"recipe\":\"")
+		_, _ = strings.builder_write_string(builder, ",\"recipe\":\"")
 		write_hash(builder, hash)
-		_ = strings.builder_append_string(builder, "\"}}")
+		_, _ = strings.builder_write_string(builder, "\"}}")
 	case .Lex:
-		_ = strings.builder_append_string(builder, "entry(recipe = ")
+		_, _ = strings.builder_write_string(builder, "entry(recipe = ")
 		write_hash(builder, hash)
-		_ = strings.builder_append_string(builder, ", name = ")
+		_, _ = strings.builder_write_string(builder, ", name = ")
 		write_text(builder, entry, .Lex)
-		_ = strings.builder_append_byte(builder, ')')
+		_ = strings.builder_write_byte(builder, ')')
 	}
 }
 
@@ -841,20 +831,20 @@ is_lex_name :: proc "contextless" (text: string) -> bool {
 }
 
 @(private = "file")
-write_hash :: proc "contextless" (builder: ^strings.String_Builder, hash: blake3.Hash) {
+write_hash :: proc(builder: ^strings.Builder, hash: blake3.Hash) {
 	HEX :: "0123456789abcdef"
 	hex := HEX
-	_ = strings.builder_append_string(builder, "blake3:")
+	_, _ = strings.builder_write_string(builder, "blake3:")
 	for b in hash {
-		_ = strings.builder_append_byte(builder, hex[b >> 4])
-		_ = strings.builder_append_byte(builder, hex[b & 0x0F])
+		_ = strings.builder_write_byte(builder, hex[b >> 4])
+		_ = strings.builder_write_byte(builder, hex[b & 0x0F])
 	}
 }
 
-json_string_write :: proc "contextless" (builder: ^strings.String_Builder, text: string) {
+json_string_write :: proc(builder: ^strings.Builder, text: string) {
 	HEX :: "0123456789abcdef"
 	hex := HEX
-	_ = strings.builder_append_byte(builder, '"')
+	_ = strings.builder_write_byte(builder, '"')
 	bytes := transmute([]u8)text
 	index := 0
 	span_start := 0
@@ -869,53 +859,53 @@ json_string_write :: proc "contextless" (builder: ^strings.String_Builder, text:
 			continue
 		}
 		if index > span_start {
-			_ = strings.builder_append_bytes(builder, bytes[span_start:index])
+			_, _ = strings.builder_write_bytes(builder, bytes[span_start:index])
 		}
 		if b == 0xE2 && index + 2 < len(bytes) && bytes[index + 1] == 0x80 && (bytes[index + 2] == 0xA8 || bytes[index + 2] == 0xA9) {
-			_ = strings.builder_append_string(builder, "\\u2028" if bytes[index + 2] == 0xA8 else "\\u2029")
+			_, _ = strings.builder_write_string(builder, "\\u2028" if bytes[index + 2] == 0xA8 else "\\u2029")
 			index += 3
 			span_start = index
 			continue
 		}
 		switch b {
 		case '"':
-			_ = strings.builder_append_string(builder, "\\\"")
+			_, _ = strings.builder_write_string(builder, "\\\"")
 		case '\\':
-			_ = strings.builder_append_string(builder, "\\\\")
+			_, _ = strings.builder_write_string(builder, "\\\\")
 		case '\n':
-			_ = strings.builder_append_string(builder, "\\n")
+			_, _ = strings.builder_write_string(builder, "\\n")
 		case '\r':
-			_ = strings.builder_append_string(builder, "\\r")
+			_, _ = strings.builder_write_string(builder, "\\r")
 		case '\t':
-			_ = strings.builder_append_string(builder, "\\t")
+			_, _ = strings.builder_write_string(builder, "\\t")
 		case '<':
-			_ = strings.builder_append_string(builder, "\\u003c")
+			_, _ = strings.builder_write_string(builder, "\\u003c")
 		case '>':
-			_ = strings.builder_append_string(builder, "\\u003e")
+			_, _ = strings.builder_write_string(builder, "\\u003e")
 		case '&':
-			_ = strings.builder_append_string(builder, "\\u0026")
+			_, _ = strings.builder_write_string(builder, "\\u0026")
 		case:
-			_ = strings.builder_append_string(builder, "\\u00")
-			_ = strings.builder_append_byte(builder, hex[b >> 4])
-			_ = strings.builder_append_byte(builder, hex[b & 0x0F])
+			_, _ = strings.builder_write_string(builder, "\\u00")
+			_ = strings.builder_write_byte(builder, hex[b >> 4])
+			_ = strings.builder_write_byte(builder, hex[b & 0x0F])
 		}
 		index += 1
 		span_start = index
 	}
 	if index > span_start {
-		_ = strings.builder_append_bytes(builder, bytes[span_start:index])
+		_, _ = strings.builder_write_bytes(builder, bytes[span_start:index])
 	}
-	_ = strings.builder_append_byte(builder, '"')
+	_ = strings.builder_write_byte(builder, '"')
 }
 
-write_text :: proc "contextless" (builder: ^strings.String_Builder, text: string, form: Value_Form) {
+write_text :: proc(builder: ^strings.Builder, text: string, form: Value_Form) {
 	switch form {
 	case .Json:
 		json_string_write(builder, text)
 	case .Lex:
 		HEX :: "0123456789abcdef"
 		hex := HEX
-		_ = strings.builder_append_byte(builder, '"')
+		_ = strings.builder_write_byte(builder, '"')
 		bytes := transmute([]u8)text
 		span_start := 0
 		for ch, index in bytes {
@@ -923,26 +913,26 @@ write_text :: proc "contextless" (builder: ^strings.String_Builder, text: string
 				continue
 			}
 			if index > span_start {
-				_ = strings.builder_append_bytes(builder, bytes[span_start:index])
+				_, _ = strings.builder_write_bytes(builder, bytes[span_start:index])
 			}
 			switch {
 			case ch == '"':
-				_ = strings.builder_append_string(builder, "\\\"")
+				_, _ = strings.builder_write_string(builder, "\\\"")
 			case ch == '\\':
-				_ = strings.builder_append_string(builder, "\\\\")
+				_, _ = strings.builder_write_string(builder, "\\\\")
 			case ch == '$':
-				_ = strings.builder_append_string(builder, "\\$")
+				_, _ = strings.builder_write_string(builder, "\\$")
 			case:
-				_ = strings.builder_append_string(builder, "\\u{")
-				_ = strings.builder_append_byte(builder, hex[ch >> 4])
-				_ = strings.builder_append_byte(builder, hex[ch & 0x0F])
-				_ = strings.builder_append_byte(builder, '}')
+				_, _ = strings.builder_write_string(builder, "\\u{")
+				_ = strings.builder_write_byte(builder, hex[ch >> 4])
+				_ = strings.builder_write_byte(builder, hex[ch & 0x0F])
+				_ = strings.builder_write_byte(builder, '}')
 			}
 			span_start = index + 1
 		}
 		if len(bytes) > span_start {
-			_ = strings.builder_append_bytes(builder, bytes[span_start:])
+			_, _ = strings.builder_write_bytes(builder, bytes[span_start:])
 		}
-		_ = strings.builder_append_byte(builder, '"')
+		_ = strings.builder_write_byte(builder, '"')
 	}
 }

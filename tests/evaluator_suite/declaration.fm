@@ -552,10 +552,10 @@ a_refused_recipe_says_why :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 @(private = "file")
 make_largest_recipe_source :: proc(arena: ^memory.Arena, builder_lit: string, text_bytes: int) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "recipe(module(")
-	_ = strings.builder_append_string(&b, builder_lit)
-	_ = strings.builder_append_string(&b, "), {\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "recipe(module(")
+	_, _ = strings.builder_write_string(&b, builder_lit)
+	_, _ = strings.builder_write_string(&b, "), {\n")
 	name: [plans_recipes.MAX_ENTRY_NAME_BYTES]u8
 	for index in 0 ..< plans_recipes.MAX_RECIPE_INPUTS {
 		for i in 0 ..< len(name) {
@@ -565,18 +565,18 @@ make_largest_recipe_source :: proc(arena: ^memory.Arena, builder_lit: string, te
 		name[1] = 'a' + u8(index % 26)
 		name_str := string(name[:])
 		_, module_lit := hash_literal_of_arena(arena, name_str)
-		_ = strings.builder_append_string(&b, "  ")
-		_ = strings.builder_append_string(&b, name_str)
-		_ = strings.builder_append_string(&b, " = module(")
-		_ = strings.builder_append_string(&b, module_lit)
-		_ = strings.builder_append_string(&b, "),\n")
+		_, _ = strings.builder_write_string(&b, "  ")
+		_, _ = strings.builder_write_string(&b, name_str)
+		_, _ = strings.builder_write_string(&b, " = module(")
+		_, _ = strings.builder_write_string(&b, module_lit)
+		_, _ = strings.builder_write_string(&b, "),\n")
 	}
-	_ = strings.builder_append_string(&b, "  t = \"")
+	_, _ = strings.builder_write_string(&b, "  t = \"")
 	for _ in 0 ..< text_bytes {
-		_ = strings.builder_append_byte(&b, 'x')
+		_ = strings.builder_write_byte(&b, 'x')
 	}
-	_ = strings.builder_append_string(&b, "\",\n})\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "\",\n})\n")
+	return strings.to_string(&b)
 }
 
 // The buffer of the written arguments holds the largest recipe that
@@ -605,13 +605,13 @@ the_largest_recipe_fits_its_written_arguments :: proc(t: ^testing.T, arena: ^mem
 }
 
 @(private = "file")
-append_numbered_fields :: proc(builder: ^strings.String_Builder, prefix: string, count: int) {
+append_numbered_fields :: proc(builder: ^strings.Builder, prefix: string, count: int) {
 	for index in 0 ..< count {
-		_ = strings.builder_append_string(builder, prefix)
-		_ = strings.builder_append_int(builder, i64(index))
-		_ = strings.builder_append_string(builder, " = ")
-		_ = strings.builder_append_int(builder, i64(index))
-		_ = strings.builder_append_string(builder, ",\n")
+		_, _ = strings.builder_write_string(builder, prefix)
+		_, _ = strings.builder_write_i64(builder, i64(index))
+		_, _ = strings.builder_write_string(builder, " = ")
+		_, _ = strings.builder_write_i64(builder, i64(index))
+		_, _ = strings.builder_write_string(builder, ",\n")
 	}
 }
 
@@ -636,23 +636,23 @@ a_record_has_the_most_fields_and_the_pool_the_most_names :: proc(t: ^testing.T, 
 	counts := [2]int{evaluator.DECLARATION_RECORD_FIELDS_LIMIT, evaluator.DECLARATION_RECORD_FIELDS_LIMIT + 500}
 	for count in counts {
 		mark := memory.arena_mark(arena)
-		builder := strings.builder_make(arena)
-		_ = strings.builder_append_string(&builder, "{\n")
+		builder := strings.builder_make(0, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&builder, "{\n")
 		append_numbered_fields(&builder, "f", count)
-		_ = strings.builder_append_string(&builder, "}\n")
-		failure := eval_and_serialize_failure(arena, ws, strings.builder_to_string(&builder), cfg)
+		_, _ = strings.builder_write_string(&builder, "}\n")
+		failure := eval_and_serialize_failure(arena, ws, strings.to_string(&builder), cfg)
 		testing.expect(t, failure == .None, "large record serialize")
 		memory.arena_reset(arena, mark)
 	}
 	// Three nested large records succeed with zero static 2048-name cap.
-	builder := strings.builder_make(arena)
-	_ = strings.builder_append_string(&builder, "{\n")
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, "{\n")
 	append_numbered_fields(&builder, "outer", evaluator.DECLARATION_RECORD_FIELDS_LIMIT - 1)
-	_ = strings.builder_append_string(&builder, "inner = {\n")
+	_, _ = strings.builder_write_string(&builder, "inner = {\n")
 	append_numbered_fields(&builder, "f", evaluator.DECLARATION_RECORD_FIELDS_LIMIT - 1)
-	_ = strings.builder_append_string(&builder, "last = { x = 1 },\n")
-	_ = strings.builder_append_string(&builder, "},\n}\n")
-	failure := eval_and_serialize_failure(arena, ws, strings.builder_to_string(&builder), cfg)
+	_, _ = strings.builder_write_string(&builder, "last = { x = 1 },\n")
+	_, _ = strings.builder_write_string(&builder, "},\n}\n")
+	failure := eval_and_serialize_failure(arena, ws, strings.to_string(&builder), cfg)
 	testing.expect(t, failure == .None, "three nested large records")
 }
 
@@ -670,19 +670,19 @@ a_declaration_file_past_64_kib_takes_a_larger_scale :: proc(t: ^testing.T, arena
 
 	// A list of small records: about 8 nodes for each 20 bytes, so a file of
 	// 80 KiB passes the node pool of the scale 0.
-	builder := strings.builder_make(arena)
-	_ = strings.builder_append_string(&builder, "{ items = [\n")
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, "{ items = [\n")
 	count := 0
 	for builder.length < 80 * 1024 {
-		_ = strings.builder_append_string(&builder, "  { a = ")
-		_ = strings.builder_append_int(&builder, i64(count))
-		_ = strings.builder_append_string(&builder, ", b = ")
-		_ = strings.builder_append_int(&builder, i64(count + 1))
-		_ = strings.builder_append_string(&builder, " },\n")
+		_, _ = strings.builder_write_string(&builder, "  { a = ")
+		_, _ = strings.builder_write_i64(&builder, i64(count))
+		_, _ = strings.builder_write_string(&builder, ", b = ")
+		_, _ = strings.builder_write_i64(&builder, i64(count + 1))
+		_, _ = strings.builder_write_string(&builder, " },\n")
 		count += 1
 	}
-	_ = strings.builder_append_string(&builder, "], n = 7 }\n")
-	source := strings.builder_to_string(&builder)
+	_, _ = strings.builder_write_string(&builder, "], n = 7 }\n")
+	source := strings.to_string(&builder)
 	cfg := evaluator.Declaration_Config{stack_bytes = DECL_TEST_STACK, text_bytes_most = lex_parser.DECLARATION_TEXT_BYTES_MOST}
 	scale := uint(0)
 	small := workspace_make_scaled(arena, scale)
@@ -728,19 +728,19 @@ a_declaration_file_past_64_kib_takes_a_larger_scale :: proc(t: ^testing.T, arena
 
 @(private = "file")
 make_shape_rec_src :: proc(arena: ^memory.Arena, count: int, query_field: string) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "let r = {\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "let r = {\n")
 	for i in 0 ..< count {
-		_ = strings.builder_append_string(&b, "  f_")
+		_, _ = strings.builder_write_string(&b, "  f_")
 		builder_append_padded_int(&b, i, 4)
-		_ = strings.builder_append_string(&b, " = ")
-		_ = strings.builder_append_int(&b, i64(i * 10 + 1))
-		_ = strings.builder_append_string(&b, ",\n")
+		_, _ = strings.builder_write_string(&b, " = ")
+		_, _ = strings.builder_write_i64(&b, i64(i * 10 + 1))
+		_, _ = strings.builder_write_string(&b, ",\n")
 	}
-	_ = strings.builder_append_string(&b, "  broken = 1 / 0,\n} in r.")
-	_ = strings.builder_append_string(&b, query_field)
-	_ = strings.builder_append_string(&b, "\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "  broken = 1 / 0,\n} in r.")
+	_, _ = strings.builder_write_string(&b, query_field)
+	_, _ = strings.builder_write_string(&b, "\n")
+	return strings.to_string(&b)
 }
 
 // Per-shape Slice_Hash_Index boundary and overlay compaction tests (L3):
@@ -773,30 +773,30 @@ declaration_shape_hash_index_and_overlay_compaction :: proc(t: ^testing.T, arena
 
 	// 20 chained overlays over a 64-field record containing a broken field:
 	// crosses OVERLAY_COMPACT_THRESHOLD (16) and compacts without forcing broken!
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "let r0 = {\n  broken = 1 / 0,\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "let r0 = {\n  broken = 1 / 0,\n")
 	for i in 0 ..< 64 {
-		_ = strings.builder_append_string(&b, "  k_")
+		_, _ = strings.builder_write_string(&b, "  k_")
 		builder_append_padded_int(&b, i, 2)
-		_ = strings.builder_append_string(&b, " = ")
-		_ = strings.builder_append_int(&b, i64(i))
-		_ = strings.builder_append_string(&b, ",\n")
+		_, _ = strings.builder_write_string(&b, " = ")
+		_, _ = strings.builder_write_i64(&b, i64(i))
+		_, _ = strings.builder_write_string(&b, ",\n")
 	}
-	_ = strings.builder_append_string(&b, "},\n")
+	_, _ = strings.builder_write_string(&b, "},\n")
 	for ov in 1 ..= 20 {
-		_ = strings.builder_append_string(&b, "  r")
-		_ = strings.builder_append_int(&b, i64(ov))
-		_ = strings.builder_append_string(&b, " = r")
-		_ = strings.builder_append_int(&b, i64(ov - 1))
-		_ = strings.builder_append_string(&b, " with { k_")
+		_, _ = strings.builder_write_string(&b, "  r")
+		_, _ = strings.builder_write_i64(&b, i64(ov))
+		_, _ = strings.builder_write_string(&b, " = r")
+		_, _ = strings.builder_write_i64(&b, i64(ov - 1))
+		_, _ = strings.builder_write_string(&b, " with { k_")
 		builder_append_padded_int(&b, ov % 64, 2)
-		_ = strings.builder_append_string(&b, " = ")
-		_ = strings.builder_append_int(&b, i64(ov * 100))
-		_ = strings.builder_append_string(&b, " },\n")
+		_, _ = strings.builder_write_string(&b, " = ")
+		_, _ = strings.builder_write_i64(&b, i64(ov * 100))
+		_, _ = strings.builder_write_string(&b, " },\n")
 	}
-	_ = strings.builder_append_string(&b, "in r20.k_01 + r20.k_20 + r20.k_60\n")
+	_, _ = strings.builder_write_string(&b, "in r20.k_01 + r20.k_20 + r20.k_60\n")
 	prof = {}
-	res = evaluator.declaration_evaluate(ws, strings.builder_to_string(&b), "", {stack_bytes = DECL_TEST_STACK, profile = &prof})
+	res = evaluator.declaration_evaluate(ws, strings.to_string(&b), "", {stack_bytes = DECL_TEST_STACK, profile = &prof})
 	testing.expect(t, res.ok && evaluator.value_integer(res.value) == 100 + 2000 + 60, "overlay compact failed")
 	testing.expect(t, prof.overlay_compacts >= 1)
 	testing.expect(t, prof.shape_indices_built >= 1)

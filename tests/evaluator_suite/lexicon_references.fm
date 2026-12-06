@@ -39,18 +39,18 @@ literal_of :: proc(arena: ^memory.Arena, name: string) -> string {
 // tree of that name.
 @(private = "file")
 pins_text :: proc(arena: ^memory.Arena, pins: []string) -> string {
-	builder := strings.builder_make(arena)
-	_ = strings.builder_append_string(&builder, "{\n")
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, "{\n")
 	for pin in pins {
 		equal := strings.index_byte(pin, '=')
-		_ = strings.builder_append_string(&builder, "  ")
-		_ = strings.builder_append_string(&builder, pin[:equal])
-		_ = strings.builder_append_string(&builder, " = { address = \"https://github.com/a/b\", commit = \"6e8a012f30289ebcf888dd6f41e99ace06f3b84e\", tree = ")
-		_ = strings.builder_append_string(&builder, literal_of(arena, pin[equal + 1:]))
-		_ = strings.builder_append_string(&builder, " },\n")
+		_, _ = strings.builder_write_string(&builder, "  ")
+		_, _ = strings.builder_write_string(&builder, pin[:equal])
+		_, _ = strings.builder_write_string(&builder, " = { address = \"https://github.com/a/b\", commit = \"6e8a012f30289ebcf888dd6f41e99ace06f3b84e\", tree = ")
+		_, _ = strings.builder_write_string(&builder, literal_of(arena, pin[equal + 1:]))
+		_, _ = strings.builder_write_string(&builder, " },\n")
 	}
-	_ = strings.builder_append_string(&builder, "}\n")
-	return strings.builder_to_string(&builder)
+	_, _ = strings.builder_write_string(&builder, "}\n")
+	return strings.to_string(&builder)
 }
 
 @(private = "file")
@@ -74,22 +74,23 @@ Evaluation_Under_Test :: struct {
 @(private = "file")
 Tree_Bucket :: struct {
 	name:  string,
-	files: collections.Dynamic_Array(Test_Tree_File),
+	files: collections.Array(Test_Tree_File),
 }
 
 @(private = "file")
 evaluation_make :: proc(arena: ^memory.Arena, files: []Test_File, root_tree: string = "root") -> ^Evaluation_Under_Test {
+	alloc := memory.arena_allocator(arena)
 	under_test, ok_u := memory.arena_allocate(arena, Evaluation_Under_Test)
 	assert(ok_u)
 	under_test.workspace = workspace_make_scaled(arena, 0)
-	entries := collections.array_make(arena, declaration_eval.Bundle_Input_Entry)
-	trees := collections.array_make(arena, Tree_Bucket)
+	entries := collections.array_make(declaration_eval.Bundle_Input_Entry, 0, alloc)
+	trees := collections.array_make(Tree_Bucket, 0, alloc)
 	for file in files {
 		if file.tree == "" {
-			_ = collections.array_append(&entries, declaration_eval.Bundle_Input_Entry{kind = .File_Path, path = file.path, content = file.content})
+			_ = collections.append(&entries, declaration_eval.Bundle_Input_Entry{kind = .File_Path, path = file.path, content = file.content})
 			continue
 		}
-		buckets := collections.array_slice(&trees)
+		buckets := collections.to_slice(&trees)
 		found_idx := -1
 		for i in 0 ..< len(buckets) {
 			if buckets[i].name == file.tree {
@@ -100,22 +101,22 @@ evaluation_make :: proc(arena: ^memory.Arena, files: []Test_File, root_tree: str
 		if found_idx < 0 {
 			bucket := Tree_Bucket{
 				name  = file.tree,
-				files = collections.array_make(arena, Test_Tree_File),
+				files = collections.array_make(Test_Tree_File, 0, alloc),
 			}
-			_ = collections.array_append(&bucket.files, Test_Tree_File{path = file.path, content = file.content})
-			_ = collections.array_append(&trees, bucket)
+			_ = collections.append(&bucket.files, Test_Tree_File{path = file.path, content = file.content})
+			_ = collections.append(&trees, bucket)
 		} else {
-			_ = collections.array_append(&buckets[found_idx].files, Test_Tree_File{path = file.path, content = file.content})
+			_ = collections.append(&buckets[found_idx].files, Test_Tree_File{path = file.path, content = file.content})
 		}
 	}
 	source := test_tree_source_make(arena)
-	buckets := collections.array_slice(&trees)
+	buckets := collections.to_slice(&trees)
 	for i in 0 ..< len(buckets) {
-		_ = test_tree_put(source, tree_of(buckets[i].name), collections.array_slice(&buckets[i].files))
+		_ = test_tree_put(source, tree_of(buckets[i].name), collections.to_slice(&buckets[i].files))
 	}
 	buffer, ok_buf := memory.arena_allocate_bytes(arena, 1 << 16, 8)
 	assert(ok_buf)
-	written, refusal := declaration_eval.bundle_write(buffer, collections.array_slice(&entries), true, tree_of(root_tree))
+	written, refusal := declaration_eval.bundle_write(buffer, collections.to_slice(&entries), true, tree_of(root_tree))
 	assert(refusal == .None)
 	source.bundle = buffer[:written]
 	under_test.bundle = source.bundle
