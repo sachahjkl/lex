@@ -1,4 +1,4 @@
-// Project automation tool for Lex: check, build, test, docs_verify, site, package, and ci.
+// Project automation tool for Lex: check, build, test, docs_verify, site, package, release, and ci.
 // Build with: formula --collection lex=src --out build build tools/lextool/build.fm
 // Run from the repository root: ./build/lextool <command>
 #module lextool
@@ -8,7 +8,7 @@
 #import "std:memory"
 #import "std:os"
 
-USAGE :: "usage: lextool check | build [--release] [--windows] | test | docs_verify | site | package | ci\n"
+USAGE :: "usage: lextool check | build [--release] [--windows] | test | docs_verify | site | package | release <version> <date> [--dry-run] [--root <dir>] | ci\n"
 
 ALL_PACKAGES :: [15]string{
 	"src/blake3",
@@ -144,6 +144,27 @@ main :: proc() -> int {
 			return 2
 		}
 		ok = commands.package_release(&arena)
+	case "release":
+		if len(args) < 4 {
+			commands.write_stderr(USAGE)
+			return 2
+		}
+		version := args[2]
+		date := args[3]
+		dry_run := false
+		root := "."
+		for i := 4; i < len(args); i += 1 {
+			if args[i] == "--dry-run" {
+				dry_run = true
+			} else if args[i] == "--root" && i + 1 < len(args) {
+				root = args[i + 1]
+				i += 1
+			} else {
+				commands.write_stderr(USAGE)
+				return 2
+			}
+		}
+		ok = commands.release(&arena, version, date, dry_run, root)
 	case "ci":
 		if len(args) != 2 {
 			commands.write_stderr(USAGE)

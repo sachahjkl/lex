@@ -1,0 +1,526 @@
+// Metadata search over described lexicon outputs with deterministic relevance ranking.
+#module lex_cli
+
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "lex:driver"
+declaration_eval :: #import "lex:output"
+
+Search_Hit :: struct {
+	name:     string,
+	about:    string,
+	license:  string,
+	subjects: []string,
+	keywords: []string,
+	score:    int,
+}
+
+@(private = "file")
+search_ascii_lower :: proc "contextless" (ch: u8) -> u8 {
+	if ch >= 'A' && ch <= 'Z' do return ch + ('a' - 'A')
+	return ch
+}
+
+@(private = "file")
+search_equals_ci :: proc "contextless" (a: string, b: string) -> bool {
+	if len(a) != len(b) do return false
+	for i in 0 ..< len(a) {
+		if search_ascii_lower(a[i]) != search_ascii_lower(b[i]) do return false
+	}
+	return true
+}
+
+@(private = "file")
+search_has_prefix_ci :: proc "contextless" (text: string, prefix: string) -> bool {
+	if len(prefix) > len(text) do return false
+	for i in 0 ..< len(prefix) {
+		if search_ascii_lower(text[i]) != search_ascii_lower(prefix[i]) do return false
+	}
+	return true
+}
+
+@(private = "file")
+search_contains_ci :: proc "contextless" (haystack: string, needle: string) -> bool {
+	if len(needle) == 0 do return true
+	if len(needle) > len(haystack) do return false
+	limit := len(haystack) - len(needle)
+	for i := 0; i <= limit; i += 1 {
+		matched := true
+		for j in 0 ..< len(needle) {
+			if search_ascii_lower(haystack[i + j]) != search_ascii_lower(needle[j]) {
+				matched = false
+				break
+			}
+		}
+		if matched do return true
+	}
+	return false
+}
+
+@(private = "file")
+search_skip_value :: proc(reader: ^declaration_eval.Output_Reader, depth: int) -> declaration_eval.Output_Refusal {
+	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT do return .Depth_Limit_Exceeded
+	tag, refusal := declaration_eval.output_read_tag(reader)
+	if refusal != .None do return refusal
+	switch tag {
+	case .Integer:
+		_, refusal = declaration_eval.output_read_i64(reader)
+		return refusal
+	case .Integer_Unit:
+		_, _, refusal = declaration_eval.output_read_integer_unit(reader)
+		return refusal
+	case .Boolean:
+		_, refusal = declaration_eval.output_read_u8(reader)
+		return refusal
+	case .Text, .Member:
+		_, refusal = declaration_eval.output_read_string(reader)
+		return refusal
+	case .Hash, .Module_Ref, .Tree_Ref:
+		_, refusal = declaration_eval.output_read_hash(reader)
+		return refusal
+	case .Recipe_Ref:
+		_, refusal = declaration_eval.output_read_hash(reader)
+		if refusal != .None do return refusal
+		_, refusal = declaration_eval.output_read_hash(reader)
+		if refusal != .None do return refusal
+		_, refusal = declaration_eval.output_read_string(reader)
+		if refusal != .None do return refusal
+		return search_skip_value(reader, depth + 1)
+	case .Entry_Ref, .Follow_Ref:
+		_, refusal = declaration_eval.output_read_hash(reader)
+		if refusal != .None do return refusal
+		_, refusal = declaration_eval.output_read_string(reader)
+		return refusal
+	case .Store_Ref:
+		_, refusal = declaration_eval.output_read_string(reader)
+		if refusal != .None do return refusal
+		count, r := declaration_eval.output_read_u32(reader)
+		if r != .None do return r
+		for _ in 0 ..< count {
+			_, refusal = declaration_eval.output_read_string(reader)
+			if refusal != .None do return refusal
+		}
+		return .None
+	case .Flag_Set:
+		count, r := declaration_eval.output_read_u32(reader)
+		if r != .None do return r
+		for _ in 0 ..< count {
+			_, refusal = declaration_eval.output_read_string(reader)
+			if refusal != .None do return refusal
+		}
+		return .None
+	case .List:
+		count, r := declaration_eval.output_read_u32(reader)
+		if r != .None do return r
+		for _ in 0 ..< count {
+			if err := search_skip_value(reader, depth + 1); err != .None do return err
+		}
+		return .None
+	case .Record:
+		count, r := declaration_eval.output_read_u32(reader)
+		if r != .None do return r
+		for _ in 0 ..< count {
+			_, refusal = declaration_eval.output_read_string(reader)
+			if refusal != .None do return refusal
+			if err := search_skip_value(reader, depth + 1); err != .None do return err
+		}
+		return .None
+	case .Plan, .Lexicon:
+		return search_skip_value(reader, depth + 1)
+	case .Declaration_Ref:
+		_, refusal = declaration_eval.output_read_hash(reader)
+		if refusal != .None do return refusal
+		count, r := declaration_eval.output_read_u32(reader)
+		if r != .None do return r
+		for _ in 0 ..< count {
+			_, refusal = declaration_eval.output_read_string(reader)
+			if refusal != .None do return refusal
+			if err := search_skip_value(reader, depth + 1); err != .None do return err
+		}
+		return .None
+	case .Described:
+		if err := search_skip_value(reader, depth + 1); err != .None do return err
+		return search_skip_value(reader, depth + 1)
+	}
+	return .Unknown_Value_Tag
+}
+
+@(private = "file")
+search_read_string_set :: proc(arena: ^memory.Arena, reader: ^declaration_eval.Output_Reader, depth: int) -> (items: []string, refusal: declaration_eval.Output_Refusal) {
+	alloc := memory.arena_allocator(arena)
+	out := collections.array_make(string, 0, alloc)
+	tag, r := declaration_eval.output_read_tag(reader)
+	if r != .None do return nil, r
+	switch tag {
+	case .Member, .Text:
+		s, sr := declaration_eval.output_read_string(reader)
+		if sr != .None do return nil, sr
+		_ = collections.append(&out, s)
+		return collections.to_slice(&out), .None
+	case .Flag_Set:
+		count, cr := declaration_eval.output_read_u32(reader)
+		if cr != .None do return nil, cr
+		for _ in 0 ..< count {
+			s, sr := declaration_eval.output_read_string(reader)
+			if sr != .None do return nil, sr
+			_ = collections.append(&out, s)
+		}
+		return collections.to_slice(&out), .None
+	case .List:
+		count, cr := declaration_eval.output_read_u32(reader)
+		if cr != .None do return nil, cr
+		for _ in 0 ..< count {
+			elem_tag, er := declaration_eval.output_read_tag(reader)
+			if er != .None do return nil, er
+			if elem_tag == .Text || elem_tag == .Member {
+				s, sr := declaration_eval.output_read_string(reader)
+				if sr != .None do return nil, sr
+				_ = collections.append(&out, s)
+			} else {
+				// Rewind 1 byte and skip unknown list element.
+				reader.offset -= 1
+				if skip_err := search_skip_value(reader, depth + 1); skip_err != .None do return nil, skip_err
+			}
+		}
+		return collections.to_slice(&out), .None
+	case:
+		reader.offset -= 1
+		if skip_err := search_skip_value(reader, depth + 1); skip_err != .None do return nil, skip_err
+		return nil, .None
+	}
+}
+
+@(private = "file")
+search_read_description :: proc(arena: ^memory.Arena, reader: ^declaration_eval.Output_Reader, name: string, depth: int) -> (hit: Search_Hit, ok: bool, refusal: declaration_eval.Output_Refusal) {
+	tag, r := declaration_eval.output_read_tag(reader)
+	if r != .None do return {}, false, r
+	if tag != .Record {
+		reader.offset -= 1
+		return {}, false, search_skip_value(reader, depth + 1)
+	}
+	count, cr := declaration_eval.output_read_u32(reader)
+	if cr != .None do return {}, false, cr
+
+	entry := Search_Hit{name = name}
+	for _ in 0 ..< count {
+		fname, fr := declaration_eval.output_read_string(reader)
+		if fr != .None do return {}, false, fr
+		switch fname {
+		case "about":
+			ftag, tr := declaration_eval.output_read_tag(reader)
+			if tr != .None do return {}, false, tr
+			if ftag == .Text {
+				s, sr := declaration_eval.output_read_string(reader)
+				if sr != .None do return {}, false, sr
+				entry.about = s
+			} else {
+				reader.offset -= 1
+				if err := search_skip_value(reader, depth + 1); err != .None do return {}, false, err
+			}
+		case "license":
+			ftag, tr := declaration_eval.output_read_tag(reader)
+			if tr != .None do return {}, false, tr
+			if ftag == .Text {
+				s, sr := declaration_eval.output_read_string(reader)
+				if sr != .None do return {}, false, sr
+				entry.license = s
+			} else {
+				reader.offset -= 1
+				if err := search_skip_value(reader, depth + 1); err != .None do return {}, false, err
+			}
+		case "subjects":
+			subs, sr := search_read_string_set(arena, reader, depth + 1)
+			if sr != .None do return {}, false, sr
+			entry.subjects = subs
+		case "keywords":
+			kws, kr := search_read_string_set(arena, reader, depth + 1)
+			if kr != .None do return {}, false, kr
+			entry.keywords = kws
+		case:
+			if err := search_skip_value(reader, depth + 1); err != .None do return {}, false, err
+		}
+	}
+	return entry, true, .None
+}
+
+@(private = "file")
+search_collect_value :: proc(
+	arena:  ^memory.Arena,
+	reader: ^declaration_eval.Output_Reader,
+	prefix: string,
+	depth:  int,
+	out:    ^collections.Array(Search_Hit),
+) -> declaration_eval.Output_Refusal {
+	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT do return .Depth_Limit_Exceeded
+	tag, r := declaration_eval.output_read_tag(reader)
+	if r != .None do return r
+
+	switch tag {
+	case .Described:
+		// Recurse into inner value (may itself be a record of described outputs) then read description.
+		if err := search_collect_value(arena, reader, prefix, depth + 1, out); err != .None do return err
+		entry_name := prefix if len(prefix) > 0 else "<root>"
+		hit, ok, err := search_read_description(arena, reader, entry_name, depth + 1)
+		if err != .None do return err
+		if ok {
+			_ = collections.append(out, hit)
+		}
+		return .None
+	case .Record:
+		count, cr := declaration_eval.output_read_u32(reader)
+		if cr != .None do return cr
+		alloc := memory.arena_allocator(arena)
+		for _ in 0 ..< count {
+			fname, fr := declaration_eval.output_read_string(reader)
+			if fr != .None do return fr
+			child_name := fname
+			if len(prefix) > 0 {
+				child_name = format.to_string("{}.{}", prefix, fname, allocator = alloc)
+			}
+			if err := search_collect_value(arena, reader, child_name, depth + 1, out); err != .None do return err
+		}
+		return .None
+	case .Plan, .Lexicon:
+		return search_collect_value(arena, reader, prefix, depth + 1, out)
+	case:
+		reader.offset -= 1
+		return search_skip_value(reader, depth)
+	}
+}
+
+@(private = "file")
+search_split_terms :: proc(arena: ^memory.Arena, query: string) -> []string {
+	alloc := memory.arena_allocator(arena)
+	terms := collections.array_make(string, 0, alloc)
+	i := 0
+	for i < len(query) {
+		for i < len(query) && (query[i] == ' ' || query[i] == '\t' || query[i] == '\r' || query[i] == '\n') {
+			i += 1
+		}
+		if i >= len(query) do break
+		start := i
+		for i < len(query) && query[i] != ' ' && query[i] != '\t' && query[i] != '\r' && query[i] != '\n' {
+			i += 1
+		}
+		_ = collections.append(&terms, query[start:i])
+	}
+	return collections.to_slice(&terms)
+}
+
+@(private = "file")
+search_score_hit :: proc "contextless" (hit: Search_Hit, terms: []string) -> int {
+	if len(terms) == 0 do return 1
+
+	total := 0
+	// Extract leaf segment after last '.' for exact/prefix name boost.
+	leaf := hit.name
+	for i := len(hit.name) - 1; i >= 0; i -= 1 {
+		if hit.name[i] == '.' {
+			leaf = hit.name[i + 1:]
+			break
+		}
+	}
+
+	for term in terms {
+		term_score := 0
+		if search_equals_ci(hit.name, term) || search_equals_ci(leaf, term) {
+			term_score += 100
+		} else if search_has_prefix_ci(hit.name, term) || search_has_prefix_ci(leaf, term) {
+			term_score += 60
+		} else if search_contains_ci(hit.name, term) {
+			term_score += 40
+		}
+
+		sub_best := 0
+		for s in hit.subjects {
+			if search_equals_ci(s, term) {
+				if 35 > sub_best do sub_best = 35
+			} else if search_contains_ci(s, term) {
+				if 20 > sub_best do sub_best = 20
+			}
+		}
+		term_score += sub_best
+
+		kw_best := 0
+		for k in hit.keywords {
+			if search_equals_ci(k, term) {
+				if 35 > kw_best do kw_best = 35
+			} else if search_contains_ci(k, term) {
+				if 20 > kw_best do kw_best = 20
+			}
+		}
+		term_score += kw_best
+
+		if search_contains_ci(hit.about, term) {
+			term_score += 10
+		}
+
+		// Every query term must match at least one metadata field.
+		if term_score == 0 do return 0
+		total += term_score
+	}
+	return total
+}
+
+@(private = "file")
+search_sort_hits :: proc "contextless" (hits: []Search_Hit) {
+	// Insertion sort: deterministic, zero-allocation, descending score then ascending name.
+	for i := 1; i < len(hits); i += 1 {
+		key := hits[i]
+		j := i - 1
+		for j >= 0 {
+			better := false
+			if key.score > hits[j].score {
+				better = true
+			} else if key.score == hits[j].score && key.name < hits[j].name {
+				better = true
+			}
+			if !better do break
+			hits[j + 1] = hits[j]
+			j -= 1
+		}
+		hits[j + 1] = key
+	}
+}
+
+// Evaluates `source` and returns deterministically ranked described outputs matching `query`.
+search_lex_source :: proc(
+	arena:  ^memory.Arena,
+	name:   string,
+	source: string,
+	folder: string,
+	query:  string,
+) -> (hits: []Search_Hit, refusal: string) {
+	out, err := driver.evaluate_source(arena, name, source, folder, "")
+	if len(err) != 0 {
+		return nil, err
+	}
+
+	header, reader, h_err := declaration_eval.output_read_header(out)
+	if h_err != .None || header.status != .Ok {
+		return nil, "canonical output cannot be searched"
+	}
+
+	alloc := memory.arena_allocator(arena)
+	collected := collections.array_make(Search_Hit, 0, alloc)
+	if walk_err := search_collect_value(arena, &reader, "", 0, &collected); walk_err != .None {
+		return nil, "failed reading described outputs"
+	}
+
+	terms := search_split_terms(arena, query)
+	matched := collections.array_make(Search_Hit, 0, alloc)
+	for item in collections.to_slice(&collected) {
+		score := search_score_hit(item, terms)
+		if score > 0 {
+			ranked := item
+			ranked.score = score
+			_ = collections.append(&matched, ranked)
+		}
+	}
+
+	result := collections.to_slice(&matched)
+	search_sort_hits(result)
+	return result, ""
+}
+
+@(private = "file")
+search_write_json_string :: proc(b: ^strings.Builder, s: string) {
+	_ = strings.builder_write_byte(b, '"')
+	for ch in transmute([]u8)s {
+		switch ch {
+		case '"':  _, _ = strings.builder_write_string(b, "\\\"")
+		case '\\': _, _ = strings.builder_write_string(b, "\\\\")
+		case '\n': _, _ = strings.builder_write_string(b, "\\n")
+		case '\r': _, _ = strings.builder_write_string(b, "\\r")
+		case '\t': _, _ = strings.builder_write_string(b, "\\t")
+		case:      _ = strings.builder_write_byte(b, ch)
+		}
+	}
+	_ = strings.builder_write_byte(b, '"')
+}
+
+cmd_search :: proc(arena: ^memory.Arena, args: []string, out_style: Output_Style, err_style: Output_Style) -> int {
+	as_json := false
+	file_path := ""
+	query_parts := collections.array_make(string, 0, memory.arena_allocator(arena))
+
+	for arg in args {
+		if arg == "--json" {
+			as_json = true
+		} else if strings.has_prefix(arg, "-") {
+			write_err_fmt("{}: unknown option \"{}\"\n", style_error(arena, err_style, "lex search"), arg)
+			return EXIT_USAGE
+		} else if len(file_path) == 0 {
+			file_path = arg
+		} else {
+			_ = collections.append(&query_parts, arg)
+		}
+	}
+
+	if len(file_path) == 0 {
+		write_err_fmt("{}: missing lexicon file\n", style_error(arena, err_style, "lex search"))
+		return EXIT_USAGE
+	}
+
+	qb := strings.builder_make(64, memory.arena_allocator(arena))
+	for part, idx in collections.to_slice(&query_parts) {
+		if idx > 0 do _ = strings.builder_write_byte(&qb, ' ')
+		_, _ = strings.builder_write_string(&qb, part)
+	}
+	query := strings.to_string(&qb)
+
+	raw, read_err := os.read_entire_file(file_path, memory.arena_allocator(arena))
+	if read_err != .None {
+		write_err_fmt("{}: cannot read {}\n", style_error(arena, err_style, "error"), file_path)
+		return EXIT_FAILURE
+	}
+	folder := path.parent(file_path)
+	if len(folder) == 0 do folder = "."
+
+	hits, problem := search_lex_source(arena, file_path, transmute(string)raw, folder, query)
+	if len(problem) != 0 {
+		write_err_fmt("{}: {}\n", style_error(arena, err_style, "error"), problem)
+		return EXIT_FAILURE
+	}
+
+	if as_json {
+		jb := strings.builder_make(256, memory.arena_allocator(arena))
+		_ = strings.builder_write_byte(&jb, '[')
+		for h, idx in hits {
+			if idx > 0 do _ = strings.builder_write_byte(&jb, ',')
+			_, _ = strings.builder_write_string(&jb, "{\"name\":")
+			search_write_json_string(&jb, h.name)
+			_, _ = format.write(&jb, ",\"score\":{}", h.score)
+			_, _ = strings.builder_write_string(&jb, ",\"about\":")
+			search_write_json_string(&jb, h.about)
+			_, _ = strings.builder_write_string(&jb, ",\"subjects\":[")
+			for s, si in h.subjects {
+				if si > 0 do _ = strings.builder_write_byte(&jb, ',')
+				search_write_json_string(&jb, s)
+			}
+			_, _ = strings.builder_write_string(&jb, "],\"keywords\":[")
+			for k, ki in h.keywords {
+				if ki > 0 do _ = strings.builder_write_byte(&jb, ',')
+				search_write_json_string(&jb, k)
+			}
+			_, _ = strings.builder_write_string(&jb, "]}")
+		}
+		_, _ = strings.builder_write_string(&jb, "]\n")
+		write_out(strings.to_string(&jb))
+		return EXIT_OK
+	}
+
+	for h in hits {
+		write_out(style_accent(arena, out_style, h.name))
+		if len(h.about) > 0 {
+			write_out("  ")
+			write_out(h.about)
+		}
+		write_out("\n")
+	}
+	return EXIT_OK
+}

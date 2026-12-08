@@ -1,0 +1,288 @@
+// Interactive `lex repl` mode with persistent session bindings.
+#module lex_cli
+
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "lex:driver"
+console_language :: #import "lex:language"
+
+Repl_Binding :: struct {
+	name: string,
+	expr: string,
+}
+
+Repl_Session :: struct {
+	bindings: collections.Array(Repl_Binding),
+	alloc:    Allocator,
+}
+
+repl_session_init :: proc(session: ^Repl_Session, alloc: Allocator) {
+	session.alloc = alloc
+	session.bindings = collections.array_make(Repl_Binding, 0, alloc)
+}
+
+repl_session_destroy :: proc(session: ^Repl_Session) {
+	for b in collections.to_slice(&session.bindings) {
+		if len(b.name) > 0 do memory.free(transmute([]u8)b.name, session.alloc)
+		if len(b.expr) > 0 do memory.free(transmute([]u8)b.expr, session.alloc)
+	}
+	collections.destroy(&session.bindings)
+}
+
+repl_session_reset :: proc(session: ^Repl_Session) {
+	for b in collections.to_slice(&session.bindings) {
+		if len(b.name) > 0 do memory.free(transmute([]u8)b.name, session.alloc)
+		if len(b.expr) > 0 do memory.free(transmute([]u8)b.expr, session.alloc)
+	}
+	collections.clear(&session.bindings)
+}
+
+@(private = "file")
+repl_clone_string :: proc(text: string, alloc: Allocator) -> (out: string, ok: bool) {
+	if len(text) == 0 do return "", true
+	buf, err := memory.make_slice(u8, len(text), alloc)
+	if err != .None do return "", false
+	_ = memory.bytes_copy(buf, transmute([]u8)text)
+	return transmute(string)buf, true
+}
+
+@(private = "file")
+repl_is_ident_start :: proc "contextless" (ch: u8) -> bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+}
+
+@(private = "file")
+repl_is_ident_cont :: proc "contextless" (ch: u8) -> bool {
+	return repl_is_ident_start(ch) || (ch >= '0' && ch <= '9')
+}
+
+@(private = "file")
+repl_is_keyword :: proc "contextless" (word: string) -> bool {
+	switch word {
+	case "let", "in", "if", "then", "else", "with", "match", "for", "where", "true", "false", "and", "or", "not":
+		return true
+	}
+	return false
+}
+
+// Detects top-level `name = <expr>` or `let name = <expr>` (without `in`) as a persistent binding.
+@(private = "file")
+repl_parse_binding :: proc "contextless" (line: string) -> (name: string, expr: string, is_binding: bool) {
+	s := strings.trim_space(line)
+	if len(s) == 0 do return "", "", false
+
+	// Optional leading `let ` (only when there is no top-level `in` keyword in the line).
+	has_let := false
+	if strings.has_prefix(s, "let") && len(s) > 3 && (s[3] == ' ' || s[3] == '\t') {
+		has_let = true
+		s = strings.trim_space(s[3:])
+	}
+
+	if len(s) == 0 || !repl_is_ident_start(s[0]) do return "", "", false
+	i := 1
+	for i < len(s) && repl_is_ident_cont(s[i]) {
+		i += 1
+	}
+	cand_name := s[:i]
+	if repl_is_keyword(cand_name) do return "", "", false
+
+	rest := strings.trim_space(s[i:])
+	if len(rest) == 0 || rest[0] != '=' do return "", "", false
+	// Refuse `==` or `=>` as binding operator.
+	if len(rest) >= 2 && (rest[1] == '=' || rest[1] == '>') do return "", "", false
+
+	rhs := strings.trim_space(rest[1:])
+	if len(rhs) == 0 do return "", "", false
+
+	// If the user wrote `let x = 1 in x + 2`, treat the whole line as a normal expression.
+	if has_let {
+		pos := 0
+		for pos < len(rhs) {
+			tok := console_language.token_next(rhs, pos, true)
+			if tok.kind == .None || tok.end <= pos do break
+			if tok.kind == .Name && rhs[tok.start:tok.end] == "in" {
+				return "", "", false
+			}
+			pos = tok.end
+		}
+	}
+
+	return cand_name, rhs, true
+}
+
+@(private = "file")
+repl_wrap_expr :: proc(arena: ^memory.Arena, session: ^Repl_Session, extra_name: string, extra_expr: string, body: string) -> string {
+	b := strings.builder_make(len(body) + 128, memory.arena_allocator(arena))
+	for item in collections.to_slice(&session.bindings) {
+		_, _ = strings.builder_write_string(&b, "let ")
+		_, _ = strings.builder_write_string(&b, item.name)
+		_, _ = strings.builder_write_string(&b, " = (")
+		_, _ = strings.builder_write_string(&b, item.expr)
+		_, _ = strings.builder_write_string(&b, ") in ")
+	}
+	if len(extra_name) > 0 {
+		_, _ = strings.builder_write_string(&b, "let ")
+		_, _ = strings.builder_write_string(&b, extra_name)
+		_, _ = strings.builder_write_string(&b, " = (")
+		_, _ = strings.builder_write_string(&b, extra_expr)
+		_, _ = strings.builder_write_string(&b, ") in ")
+	}
+	_, _ = strings.builder_write_string(&b, body)
+	return strings.to_string(&b)
+}
+
+Repl_Step_Kind :: enum u8 {
+	Empty,
+	Output,
+	Error,
+	Quit,
+}
+
+repl_eval_line :: proc(arena: ^memory.Arena, session: ^Repl_Session, raw_line: string) -> (kind: Repl_Step_Kind, text: string) {
+	line := strings.trim_space(raw_line)
+	if len(line) == 0 || strings.has_prefix(line, "//") {
+		return .Empty, ""
+	}
+
+	if line == ":quit" || line == ":q" || line == ":exit" {
+		return .Quit, ""
+	}
+	if line == ":help" || line == ":h" {
+		return .Output, "Commands: :env (list bindings), :reset (clear bindings), :help, :quit\nBindings: x = 1 + 2  or  let x = 1 + 2"
+	}
+	if line == ":reset" || line == ":clear" {
+		repl_session_reset(session)
+		return .Output, "session bindings cleared"
+	}
+	if line == ":env" || line == ":bindings" {
+		items := collections.to_slice(&session.bindings)
+		if len(items) == 0 {
+			return .Output, "(no bindings)"
+		}
+		b := strings.builder_make(128, memory.arena_allocator(arena))
+		for item, idx in items {
+			if idx > 0 do _ = strings.builder_write_byte(&b, '\n')
+			_, _ = strings.builder_write_string(&b, item.name)
+			_, _ = strings.builder_write_string(&b, " = ")
+			_, _ = strings.builder_write_string(&b, item.expr)
+		}
+		return .Output, strings.to_string(&b)
+	}
+	if strings.has_prefix(line, ":") {
+		return .Error, format.to_string("unknown repl command \"{}\" (try :help)", line, allocator = memory.arena_allocator(arena))
+	}
+
+	if name, expr, is_binding := repl_parse_binding(line); is_binding {
+		wrapped := repl_wrap_expr(arena, session, name, expr, name)
+		val, problem := driver.eval_source_to_text(arena, "<repl>", wrapped, ".", .Lex, "")
+		if len(problem) != 0 {
+			return .Error, problem
+		}
+		cname, ok1 := repl_clone_string(name, session.alloc)
+		cexpr, ok2 := repl_clone_string(expr, session.alloc)
+		if !ok1 || !ok2 {
+			if len(cname) > 0 do memory.free(transmute([]u8)cname, session.alloc)
+			if len(cexpr) > 0 do memory.free(transmute([]u8)cexpr, session.alloc)
+			return .Error, "out of memory storing repl binding"
+		}
+		if collections.append(&session.bindings, Repl_Binding{name = cname, expr = cexpr}) != .None {
+			memory.free(transmute([]u8)cname, session.alloc)
+			memory.free(transmute([]u8)cexpr, session.alloc)
+			return .Error, "out of memory storing repl binding"
+		}
+		return .Output, format.to_string("{} = {}", name, val, allocator = memory.arena_allocator(arena))
+	}
+
+	wrapped := repl_wrap_expr(arena, session, "", "", line)
+	val, problem := driver.eval_source_to_text(arena, "<repl>", wrapped, ".", .Lex, "")
+	if len(problem) != 0 {
+		return .Error, problem
+	}
+	return .Output, val
+}
+
+cmd_repl :: proc(arena: ^memory.Arena, args: []string, out_style: Output_Style, err_style: Output_Style) -> int {
+	if len(args) != 0 {
+		write_err_fmt("{}: unexpected argument \"{}\"\n", style_error(arena, err_style, "lex repl"), args[0])
+		return EXIT_USAGE
+	}
+
+	interactive := os.stream_is_terminal(.Input)
+	session: Repl_Session
+	repl_session_init(&session, os.heap_allocator())
+	defer repl_session_destroy(&session)
+
+	if interactive {
+		write_out_fmt("{} {} REPL — type :help or :quit\n", style_heading(arena, out_style, "lex"), LEX_VERSION)
+	}
+
+	line_buf := collections.array_make(u8, 0, os.heap_allocator())
+	defer collections.destroy(&line_buf)
+
+	read_buf: [1024]u8
+	for {
+		if interactive && len(collections.to_slice(&line_buf)) == 0 {
+			write_out(style_accent(arena, out_style, "lex> "))
+		}
+		n, err := os.read(os.stdin, read_buf[:])
+		if n > 0 {
+			for idx in 0 ..< n {
+				ch := read_buf[idx]
+				if ch == '\n' {
+					raw := collections.to_slice(&line_buf)
+					if len(raw) > 0 && raw[len(raw) - 1] == '\r' {
+						raw = raw[:len(raw) - 1]
+					}
+					mark := memory.arena_mark(arena)
+					step_kind, text := repl_eval_line(arena, &session, transmute(string)raw)
+					switch step_kind {
+					case .Empty:
+					case .Output:
+						write_out(text)
+						write_out("\n")
+					case .Error:
+						write_err_fmt("{}: {}\n", style_error(arena, err_style, "error"), text)
+					case .Quit:
+						memory.arena_reset(arena, mark)
+						return EXIT_OK
+					}
+					memory.arena_reset(arena, mark)
+					collections.clear(&line_buf)
+					if interactive && idx + 1 == n {
+						// Prompt will be printed at top of outer loop.
+					}
+				} else {
+					_ = collections.append(&line_buf, ch)
+				}
+			}
+		}
+		if err == .EOF || n == 0 {
+			if len(collections.to_slice(&line_buf)) > 0 {
+				raw := collections.to_slice(&line_buf)
+				if len(raw) > 0 && raw[len(raw) - 1] == '\r' {
+					raw = raw[:len(raw) - 1]
+				}
+				mark := memory.arena_mark(arena)
+				step_kind, text := repl_eval_line(arena, &session, transmute(string)raw)
+				switch step_kind {
+				case .Empty, .Quit:
+				case .Output:
+					write_out(text)
+					write_out("\n")
+				case .Error:
+					write_err_fmt("{}: {}\n", style_error(arena, err_style, "error"), text)
+				}
+				memory.arena_reset(arena, mark)
+			}
+			break
+		}
+		if err != .None {
+			write_err_fmt("{}: failed reading stdin\n", style_error(arena, err_style, "lex repl"))
+			return EXIT_FAILURE
+		}
+	}
+	return EXIT_OK
+}

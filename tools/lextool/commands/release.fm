@@ -1,0 +1,266 @@
+// Release automation for Lex: validates changelog.d/ and ROADMAP.md, assembles
+// fragments into CHANGELOG.md using `std:devenv/project`, bumps version
+// constants across the repository, and removes consumed fragments.
+#module commands
+
+#import "std:collections"
+#import "std:devenv/project"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+
+@(private = "file")
+is_ascii_digit :: proc "contextless" (ch: u8) -> bool {
+	return ch >= '0' && ch <= '9'
+}
+
+@(private = "file")
+valid_semver :: proc "contextless" (version: string) -> bool {
+	if len(version) < 5 do return false
+	dots := 0
+	seg_len := 0
+	for i in 0 ..< len(version) {
+		ch := version[i]
+		if ch == '.' {
+			if seg_len == 0 do return false
+			dots += 1
+			seg_len = 0
+		} else if is_ascii_digit(ch) {
+			seg_len += 1
+		} else {
+			return false
+		}
+	}
+	return dots == 2 && seg_len > 0
+}
+
+@(private = "file")
+valid_iso_date :: proc "contextless" (date: string) -> bool {
+	if len(date) != 10 do return false
+	if date[4] != '-' || date[7] != '-' do return false
+	for i in 0 ..< 10 {
+		if i == 4 || i == 7 do continue
+		if !is_ascii_digit(date[i]) do return false
+	}
+	return true
+}
+
+@(private = "file")
+join_root :: proc(alloc: Allocator, root: string, rel: string) -> string {
+	if len(root) == 0 || root == "." {
+		return rel
+	}
+	return path.join(root, rel, allocator = alloc)
+}
+
+@(private = "file")
+bump_quoted_assignment :: proc(
+	arena:   ^memory.Arena,
+	text:    string,
+	prefix:  string,
+	version: string,
+) -> (updated: string, changed: bool) {
+	pos := strings.index_string(text, prefix)
+	if pos < 0 do return text, false
+	val_start := pos + len(prefix)
+	val_end := val_start
+	for val_end < len(text) && text[val_end] != '"' {
+		val_end += 1
+	}
+	if val_end >= len(text) do return text, false
+
+	b := strings.builder_make(len(text) + len(version), memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, text[:val_start])
+	_, _ = strings.builder_write_string(&b, version)
+	_, _ = strings.builder_write_string(&b, text[val_end:])
+	return strings.to_string(&b), true
+}
+
+@(private = "file")
+assemble_changelog_after_unreleased :: proc(
+	arena:     ^memory.Arena,
+	existing:  string,
+	version:   string,
+	date:      string,
+	fragments: []project.Fragment_Info,
+) -> (out: string, ok: bool) {
+	alloc := memory.arena_allocator(arena)
+	marker :: "## [Unreleased]"
+	pos := strings.index_string(existing, marker)
+	if pos < 0 {
+		assembled, err := project.changelog_assemble(existing, version, date, fragments, alloc)
+		return assembled, err == .None
+	}
+	split_at := pos + len(marker)
+	head := existing[:split_at]
+	tail := existing[split_at:]
+	for len(tail) > 0 && (tail[0] == '\n' || tail[0] == '\r') {
+		tail = tail[1:]
+	}
+
+	section, err := project.changelog_assemble(tail, version, date, fragments, alloc)
+	if err != .None do return "", false
+
+	b := strings.builder_make(len(head) + len(section) + 4, alloc)
+	_, _ = strings.builder_write_string(&b, head)
+	_, _ = strings.builder_write_string(&b, "\n\n")
+	_, _ = strings.builder_write_string(&b, section)
+	res := strings.to_string(&b)
+	if len(res) == 0 || res[len(res) - 1] != '\n' {
+		_ = strings.builder_write_byte(&b, '\n')
+		res = strings.to_string(&b)
+	}
+	return res, true
+}
+
+release :: proc(arena: ^memory.Arena, version: string, date: string, dry_run: bool, root: string = ".") -> bool {
+	if !valid_semver(version) {
+		write_stderr_fmt("lextool: release: invalid version \"{}\" (expected MAJOR.MINOR.PATCH)\n", version)
+		return false
+	}
+	if !valid_iso_date(date) {
+		write_stderr_fmt("lextool: release: invalid date \"{}\" (expected YYYY-MM-DD)\n", date)
+		return false
+	}
+
+	alloc := memory.arena_allocator(arena)
+
+	// 1. Validate ROADMAP.md via `std:devenv/project`.
+	roadmap_path := join_root(alloc, root, "ROADMAP.md")
+	roadmap_raw, roadmap_err := os.read_entire_file(roadmap_path, alloc)
+	if roadmap_err != .None {
+		write_stderr_fmt("lextool: release: cannot read {}\n", roadmap_path)
+		return false
+	}
+	roadmap_issues, r_alloc_err := project.roadmap_validate(transmute(string)roadmap_raw, alloc)
+	if r_alloc_err != .None {
+		write_stderr("lextool: release: out of memory validating ROADMAP.md\n")
+		return false
+	}
+	if len(roadmap_issues) > 0 {
+		for issue in roadmap_issues {
+			write_stderr_fmt("lextool: {}:{}: {}\n", roadmap_path, issue.line, issue.message)
+		}
+		return false
+	}
+
+	// 2. When operating on the current workspace root, also run full `lextool check`.
+	if len(root) == 0 || root == "." {
+		if !check(arena) do return false
+	}
+
+	// 3. Read and parse all fragments in `changelog.d/`.
+	changelog_dir := join_root(alloc, root, "changelog.d")
+	entries, dir_ok := entries_sorted(arena, changelog_dir)
+	if !dir_ok do return false
+
+	fragments := collections.array_make(project.Fragment_Info, 0, alloc)
+	frag_paths := collections.array_make(string, 0, alloc)
+	for entry in entries {
+		if entry.type == .Directory || entry.name == "README.md" do continue
+		fpath := path.join(changelog_dir, entry.name, allocator = alloc)
+		raw, rerr := os.read_entire_file(fpath, alloc)
+		if rerr != .None {
+			write_stderr_fmt("lextool: release: cannot read {}\n", fpath)
+			return false
+		}
+		frag, line, msg, ok := project.fragment_parse(transmute(string)raw)
+		if !ok {
+			write_stderr_fmt("lextool: {}:{}: {}\n", fpath, line, msg)
+			return false
+		}
+		_ = collections.append(&fragments, frag)
+		_ = collections.append(&frag_paths, fpath)
+	}
+
+	frag_slice := collections.to_slice(&fragments)
+	if len(frag_slice) == 0 {
+		write_stderr("lextool: release: changelog.d/ has no fragments to release\n")
+		return false
+	}
+
+	// 4. Validate and assemble `CHANGELOG.md`.
+	changelog_path := join_root(alloc, root, "CHANGELOG.md")
+	cl_raw, cl_err := os.read_entire_file(changelog_path, alloc)
+	if cl_err != .None {
+		write_stderr_fmt("lextool: release: cannot read {}\n", changelog_path)
+		return false
+	}
+	cl_issues, cl_alloc_err := project.changelog_validate(transmute(string)cl_raw, alloc)
+	if cl_alloc_err != .None do return false
+	if len(cl_issues) > 0 {
+		for issue in cl_issues {
+			write_stderr_fmt("lextool: {}:{}: {}\n", changelog_path, issue.line, issue.message)
+		}
+		return false
+	}
+
+	new_changelog, asm_ok := assemble_changelog_after_unreleased(arena, transmute(string)cl_raw, version, date, frag_slice)
+	if !asm_ok {
+		write_stderr("lextool: release: failed to assemble CHANGELOG.md\n")
+		return false
+	}
+
+	// 5. Prepare version constant bumps.
+	Version_Target :: struct {
+		rel_path: string,
+		prefix:   string,
+	}
+	targets := [3]Version_Target{
+		{rel_path = "src/cli/main.fm",                    prefix = "LEX_VERSION                  :: \""},
+		{rel_path = "tools/lextool/commands/package.fm",  prefix = "LEX_RELEASE_VERSION :: \""},
+		{rel_path = "flake.nix",                          prefix = "version = \""},
+	}
+
+	bumped_paths := collections.array_make(string, 0, alloc)
+	bumped_texts := collections.array_make(string, 0, alloc)
+	for tgt in targets {
+		full := join_root(alloc, root, tgt.rel_path)
+		if !os.exists(full) do continue
+		raw, rerr := os.read_entire_file(full, alloc)
+		if rerr != .None {
+			write_stderr_fmt("lextool: release: cannot read {}\n", full)
+			return false
+		}
+		updated, changed := bump_quoted_assignment(arena, transmute(string)raw, tgt.prefix, version)
+		if !changed {
+			write_stderr_fmt("lextool: release: version constant not found in {}\n", full)
+			return false
+		}
+		_ = collections.append(&bumped_paths, full)
+		_ = collections.append(&bumped_texts, updated)
+	}
+
+	if dry_run {
+		write_stdout_fmt("lextool: release dry-run for v{} ({}, {} fragments)\n", version, date, len(frag_slice))
+		write_stdout("--- CHANGELOG.md preview ---\n")
+		write_stdout(new_changelog)
+		return true
+	}
+
+	// 6. Write updated CHANGELOG.md, bumped version files, and remove consumed fragments.
+	if os.write_entire_file(changelog_path, transmute([]u8)new_changelog) != .None {
+		write_stderr_fmt("lextool: release: cannot write {}\n", changelog_path)
+		return false
+	}
+	bp := collections.to_slice(&bumped_paths)
+	bt := collections.to_slice(&bumped_texts)
+	for i in 0 ..< len(bp) {
+		if os.write_entire_file(bp[i], transmute([]u8)bt[i]) != .None {
+			write_stderr_fmt("lextool: release: cannot write {}\n", bp[i])
+			return false
+		}
+	}
+	for fpath in collections.to_slice(&frag_paths) {
+		if os.remove(fpath) != .None {
+			write_stderr_fmt("lextool: release: cannot remove {}\n", fpath)
+			return false
+		}
+	}
+
+	write_stdout_fmt("lextool: prepared release v{} ({}, {} fragments assembled)\n", version, date, len(frag_slice))
+	write_stdout_fmt("lextool: ready to tag: git tag -a v{} -m \"Lex v{}\"\n", version, version)
+	return true
+}

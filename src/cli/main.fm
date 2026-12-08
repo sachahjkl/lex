@@ -1,4 +1,4 @@
-// Standalone `lex` CLI: eval, fmt, lint, check, version, and --help.
+// Standalone `lex` CLI: eval, fmt, lint, check, repl, search, lpf, version, and --help.
 #module lex_cli
 
 #import "std:collections"
@@ -95,6 +95,14 @@ run_cli :: proc(arena: ^memory.Arena, args: []string) -> int {
 		return cmd_lint(arena, rest_slice[1:], err_style)
 	case "check":
 		return cmd_check(arena, rest_slice[1:], out_style, err_style)
+	case "repl":
+		return cmd_repl(arena, rest_slice[1:], out_style, err_style)
+	case "search":
+		return cmd_search(arena, rest_slice[1:], out_style, err_style)
+	case "lpf":
+		return cmd_lpf(arena, rest_slice[1:], err_style)
+	case "--lpf-fd":
+		return cmd_lpf(arena, rest_slice, err_style)
 	case:
 		write_err_fmt("{}: unknown command \"{}\"\n", style_error(arena, err_style, "lex"), cmd)
 		write_err("Run `lex --help` to see available commands.\n")
@@ -113,7 +121,7 @@ print_help :: proc(arena: ^memory.Arena, style: Output_Style) {
 	accent_lex := style_accent(arena, style, "lex")
 
 	write_out_fmt(
-		"{0} — typed, lazy expression and declaration language\n\n{1}\n  {2} eval <file> [field_path] [--json]\n  {2} eval -e <expr> [field_path] [--json]\n  {2} fmt [--check] <file>...\n  {2} lint <file>...\n  {2} check <file>...\n  {2} version\n\n{3}\n  eval       Evaluate a .lex file or inline expression in pure declaration mode\n  fmt        Format .lex files canonically in place (or verify with --check)\n  lint       Run static token and syntax diagnostics without executing effects\n  check      Verify formatting, static lint, and pure evaluation for each file\n  version    Print the lex version\n\n{4}\n  --color=auto|always|never    Control ANSI terminal styling (respects NO_COLOR)\n  -h, --help                   Show this help message\n  -v, --version                Print version information\n",
+		"{0} — typed, lazy expression and declaration language\n\n{1}\n  {2} eval <file> [field_path] [--json]\n  {2} eval -e <expr> [field_path] [--json]\n  {2} fmt [--check] <file>...\n  {2} lint <file>...\n  {2} check <file>...\n  {2} repl\n  {2} search <file> [query] [--json]\n  {2} lpf --lpf-fd <fd> --lpf-size <bytes>\n  {2} version\n\n{3}\n  eval       Evaluate a .lex file or inline expression in pure declaration mode\n  fmt        Format .lex files canonically in place (or verify with --check)\n  lint       Run static token and syntax diagnostics without executing effects\n  check      Verify formatting, static lint, and pure evaluation for each file\n  repl       Run interactive expressions with persistent session bindings\n  search     Search described lexicon outputs by name, subjects, keywords, and about\n  lpf        Run the shared-memory Language Provider Format server for .lex files\n  version    Print the lex version\n\n{4}\n  --color=auto|always|never    Control ANSI terminal styling (respects NO_COLOR)\n  -h, --help                   Show this help message\n  -v, --version                Print version information\n",
 		heading_lex,
 		heading_usage,
 		accent_lex,

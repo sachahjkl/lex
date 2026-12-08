@@ -1,7 +1,9 @@
 #module cli_test
 
+#import "base:target"
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 #import "std:testing"
 #import "lex:cli"
 #import "lex:driver"
@@ -56,6 +58,107 @@ output_style_modes :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, cli.style_error(arena, colored, "fail"), "\x1b[1;31mfail\x1b[0m")
 }
 
+repl_session_persistent_bindings :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	session: cli.Repl_Session
+	cli.repl_session_init(&session, os.heap_allocator())
+	defer cli.repl_session_destroy(&session)
+
+	k1, out1 := cli.repl_eval_line(arena, &session, "let x = 10")
+	testing.expect_value(t, k1, cli.Repl_Step_Kind.Output)
+	testing.expect_value(t, out1, "x = 10")
+
+	k2, out2 := cli.repl_eval_line(arena, &session, "y = x + 32")
+	testing.expect_value(t, k2, cli.Repl_Step_Kind.Output)
+	testing.expect_value(t, out2, "y = 42")
+
+	k3, out3 := cli.repl_eval_line(arena, &session, "y * 2")
+	testing.expect_value(t, k3, cli.Repl_Step_Kind.Output)
+	testing.expect_value(t, out3, "84")
+
+	// Shadowing x preserves y's value while updating x.
+	k4, out4 := cli.repl_eval_line(arena, &session, "x = 1")
+	testing.expect_value(t, k4, cli.Repl_Step_Kind.Output)
+	testing.expect_value(t, out4, "x = 1")
+
+	k5, out5 := cli.repl_eval_line(arena, &session, "x + y")
+	testing.expect_value(t, k5, cli.Repl_Step_Kind.Output)
+	testing.expect_value(t, out5, "43")
+
+	k6, out6 := cli.repl_eval_line(arena, &session, ":reset")
+	testing.expect_value(t, k6, cli.Repl_Step_Kind.Output)
+	testing.expect(t, strings.contains(out6, "cleared"))
+
+	k7, _ := cli.repl_eval_line(arena, &session, ":quit")
+	testing.expect_value(t, k7, cli.Repl_Step_Kind.Quit)
+}
+
+repl_piped_stdin_e2e :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	#if target.OS == .Linux {
+		bin := "build/lex"
+		if !os.exists(bin) do return
+
+		r_fd, w_fd, pipe_err := os.pipe()
+		testing.expect_value(t, pipe_err, os.Error.None)
+		if pipe_err != .None do return
+
+		script := "x = 10\ny = x + 32\ny\n:quit\n"
+		_, _ = os.write_string(w_fd, script)
+		_ = os.close(w_fd)
+		defer _ = os.close(r_fd)
+
+		cmd := [2]string{bin, "repl"}
+		res, run_err := os.process_run(
+			os.Process_Desc{command = cmd[:], stdin = r_fd},
+			memory.arena_allocator(arena),
+		)
+		testing.expect_value(t, run_err, os.Error.None)
+		testing.expect_value(t, res.exit_code, 0)
+		testing.expect_value(t, transmute(string)res.stdout_bytes, "x = 10\ny = 42\n42\n")
+	}
+}
+
+search_ranking_and_filtering :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	src := "{ " +
+		"parser = described(1, { about = \"Fast parser for Lex sources.\", subjects = .tools, keywords = [\"syntax\", \"ast\"] }), " +
+		"parser_cli = described(2, { about = \"Command line frontend.\", subjects = .tools, keywords = [\"cli\"] }), " +
+		"compiler = described(3, { about = \"Bytecode compiler.\", subjects = .languages, keywords = [\"parser\", \"vm\"] }), " +
+		"formatter = described(4, { about = \"Canonical formatter using the parser tree.\", subjects = .tools, keywords = [\"style\"] }) " +
+		"}"
+
+	// Relevance: exact name (`parser`) > prefix (`parser_cli`) > keyword (`compiler`) > about (`formatter`).
+	hits, err := cli.search_lex_source(arena, "lexicon.lex", src, ".", "parser")
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, len(hits), 4)
+	if len(hits) == 4 {
+		testing.expect_value(t, hits[0].name, "parser")
+		testing.expect_value(t, hits[1].name, "parser_cli")
+		testing.expect_value(t, hits[2].name, "compiler")
+		testing.expect_value(t, hits[3].name, "formatter")
+		testing.expect(t, hits[0].score > hits[1].score)
+		testing.expect(t, hits[1].score > hits[2].score)
+		testing.expect(t, hits[2].score > hits[3].score)
+	}
+
+	// Multi-term AND query matches only `compiler` (`languages` subject + `vm` keyword).
+	multi, err2 := cli.search_lex_source(arena, "lexicon.lex", src, ".", "languages vm")
+	testing.expect_value(t, err2, "")
+	testing.expect_value(t, len(multi), 1)
+	if len(multi) == 1 {
+		testing.expect_value(t, multi[0].name, "compiler")
+	}
+
+	// Empty query returns all described outputs sorted alphabetically by name.
+	all_hits, err3 := cli.search_lex_source(arena, "lexicon.lex", src, ".", "")
+	testing.expect_value(t, err3, "")
+	testing.expect_value(t, len(all_hits), 4)
+	if len(all_hits) == 4 {
+		testing.expect_value(t, all_hits[0].name, "compiler")
+		testing.expect_value(t, all_hits[1].name, "formatter")
+		testing.expect_value(t, all_hits[2].name, "parser")
+		testing.expect_value(t, all_hits[3].name, "parser_cli")
+	}
+}
+
 run_all :: proc() -> int {
 	slab, ok := os.memory_allocate(8 * 1024 * 1024)
 	if !ok do return -1
@@ -68,5 +171,8 @@ run_all :: proc() -> int {
 	eval_json_large_integer_tagging(&t, &arena)
 	format_is_idempotent(&t, &arena)
 	output_style_modes(&t, &arena)
+	repl_session_persistent_bindings(&t, &arena)
+	repl_piped_stdin_e2e(&t, &arena)
+	search_ranking_and_filtering(&t, &arena)
 	return t.failed
 }

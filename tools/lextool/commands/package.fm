@@ -1,12 +1,12 @@
 // Release archive packager: builds optimized `lex` / `lex.exe`, creates latest
 // and versioned archives (.tar.gz on Linux using pure `std:archive/tar` +
-// `std:archive/compress`, .zip on Windows using pure `std:archive/zip`) with README.md
+// `std:compress/gzip`, .zip on Windows using pure `std:archive/zip`) with README.md
 // and LICENSE, and writes matching .sha256 checksum files into build/dist/.
 #module commands
 
 #import "base:target"
-#import "std:archive/compress"
-#import "std:crypto"
+#import "std:compress/gzip"
+#import "std:crypto/sha256"
 encoding :: #import "std:encoding/base"
 #import "std:format"
 #import "std:memory"
@@ -63,7 +63,7 @@ package_release :: proc(arena: ^memory.Arena) -> bool {
 	#if target.OS == .Windows {
 		latest_name = "lex-windows-x64.zip"
 		versioned_name = format.to_string("lex-{}-windows-x64.zip", LEX_RELEASE_VERSION, allocator = alloc)
-		zw := zip.zip_writer_init(arena)
+		zw := zip.zip_writer_init(alloc)
 		if zip.zip_write_entry(&zw, bin_name, bin_bytes) != .None ||
 		   zip.zip_write_entry(&zw, "README.md", readme_bytes) != .None ||
 		   zip.zip_write_entry(&zw, "LICENSE", license_bytes) != .None {
@@ -77,7 +77,7 @@ package_release :: proc(arena: ^memory.Arena) -> bool {
 		}
 		archive_bytes = built_zip
 	} else {
-		tw := tar.tar_writer_init(arena)
+		tw := tar.tar_writer_init(alloc)
 		if tar.tar_write_entry(&tw, {name = bin_name, mode = 0o755, entry_type = .Regular, data = bin_bytes}) != .None ||
 		   tar.tar_write_entry(&tw, {name = "README.md", mode = 0o644, entry_type = .Regular, data = readme_bytes}) != .None ||
 		   tar.tar_write_entry(&tw, {name = "LICENSE", mode = 0o644, entry_type = .Regular, data = license_bytes}) != .None {
@@ -89,7 +89,7 @@ package_release :: proc(arena: ^memory.Arena) -> bool {
 			write_stderr("lextool: failed to finalize release tar\n")
 			return false
 		}
-		gz_bytes, gz_err := compress.gzip_compress(arena, raw_tar)
+		gz_bytes, gz_err := gzip.compress(raw_tar, gzip.Options{}, alloc)
 		if gz_err != .None {
 			write_stderr("lextool: failed to gzip release tar\n")
 			return false
@@ -116,7 +116,7 @@ package_release :: proc(arena: ^memory.Arena) -> bool {
 @(private = "file")
 write_sha256_file :: proc(arena: ^memory.Arena, archive_path: string, archive_name: string, archive_bytes: []u8) -> bool {
 	alloc := memory.arena_allocator(arena)
-	digest := crypto.sha256_hash(archive_bytes)
+	digest := sha256.hash(archive_bytes)
 	hex_buf: [64]u8
 	hex_slice, hex_err := encoding.hex_encode_into(hex_buf[:], digest[:])
 	if hex_err != .None {

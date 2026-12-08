@@ -1,0 +1,1221 @@
+// Native Lex LPF v1.0 language provider (`lex lpf --lpf-fd <fd> --lpf-size <bytes>`
+// or `lex --lpf-fd <fd> --lpf-size <bytes>`).
+// Uses `std:devenv/lpf/wire` and `std:devenv/lpf/transport` for shared-memory framing,
+// Dekker doorbells, and document mirroring, wrapping Lex's real lexer, parser, and
+// static linter for live diagnostics, semantic tokens, hover, symbols, completion,
+// and go-to-definition.
+#module lex_cli
+
+#import "std:devenv/lpf/transport"
+#import "std:devenv/lpf/wire"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+console_language :: #import "lex:language"
+lex_parser :: #import "lex:parser"
+lex_tools :: #import "lex:tools"
+
+@(private = "file") LPF_PROVIDER_NAME :: "lex-lpf"
+@(private = "file") LPF_PROVIDER_CAPS :: wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | wire.CAP_HOVER | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SYMBOLS
+
+@(private = "file") LPF_MAX_DIRTY    :: 64
+@(private = "file") LPF_MAX_DIAGS    :: 128
+@(private = "file") LPF_MAX_BINDINGS :: 512
+@(private = "file") LPF_MAX_COMPS    :: 64
+@(private = "file") LPF_MAX_SYMS     :: 256
+@(private = "file") LPF_MAX_TOKS     :: 4096
+
+@(private = "file")
+Lpf_Binding :: struct {
+	name:        string,
+	owner_name:  string, // Non-empty for fields inside a named record binding (e.g. `base`).
+	start:       u32,
+	length:      u32,
+	full_start:  u32,
+	full_length: u32,
+	sym_kind:    wire.Symbol_Kind,
+	comp_kind:   wire.Completion_Kind,
+	parent_idx:  i32,
+	type_name:   string,
+	signature:   string,
+	doc:         string,
+}
+
+@(private = "file")
+Lpf_Builtin :: struct {
+	name:      string,
+	signature: string,
+	doc:       string,
+}
+
+@(private = "file")
+LEX_BUILTINS :: [34]Lpf_Builtin{
+	{name = "map",            signature = "map(list, fn) -> List",                doc = "Applies fn to every element of list."},
+	{name = "filter",         signature = "filter(list, fn) -> List",             doc = "Keeps elements of list for which fn returns true."},
+	{name = "fold",           signature = "fold(list, init, fn) -> Value",        doc = "Reduces list from left to right starting at init."},
+	{name = "zip",            signature = "zip(a, b) -> List",                    doc = "Pairs elements of two lists into two-element records."},
+	{name = "fields",         signature = "fields(record) -> List",               doc = "Returns the sorted field names of record."},
+	{name = "values",         signature = "values(record) -> List",               doc = "Returns the field values of record in sorted key order."},
+	{name = "has",            signature = "has(record, name) -> Boolean",         doc = "Returns true when record defines field name."},
+	{name = "extend",         signature = "extend(base, extra) -> Record",        doc = "Returns a new record combining base and extra fields."},
+	{name = "merge_deep",     signature = "merge_deep(a, b) -> Record",           doc = "Recursively merges nested records a and b."},
+	{name = "from_entries",   signature = "from_entries(list) -> Record",         doc = "Builds a record from { key, value } entries."},
+	{name = "len",            signature = "len(value) -> Integer",                doc = "Returns the length of a list, text, or record."},
+	{name = "at",             signature = "at(list, index) -> Value",             doc = "Returns the element at index in list."},
+	{name = "slice",          signature = "slice(list, start, end) -> List",      doc = "Returns the sublist from start to end."},
+	{name = "any",            signature = "any(list, fn) -> Boolean",             doc = "Returns true when fn holds for at least one element."},
+	{name = "all",            signature = "all(list, fn) -> Boolean",             doc = "Returns true when fn holds for every element."},
+	{name = "flat_map",       signature = "flat_map(list, fn) -> List",           doc = "Maps fn over list and flattens one level."},
+	{name = "unique",         signature = "unique(list) -> List",                 doc = "Removes duplicate values while preserving first order."},
+	{name = "sort_by",        signature = "sort_by(list, fn) -> List",            doc = "Sorts list stably by the key returned by fn."},
+	{name = "split",          signature = "split(text, sep) -> List",             doc = "Splits text around separator sep."},
+	{name = "join_text",      signature = "join_text(list, sep) -> Text",         doc = "Joins a list of text values with separator sep."},
+	{name = "starts_with",    signature = "starts_with(text, prefix) -> Boolean", doc = "Returns true when text begins with prefix."},
+	{name = "ends_with",      signature = "ends_with(text, suffix) -> Boolean",   doc = "Returns true when text ends with suffix."},
+	{name = "contains",       signature = "contains(text, needle) -> Boolean",    doc = "Returns true when text contains needle."},
+	{name = "replace_text",   signature = "replace_text(text, old, new) -> Text", doc = "Replaces all occurrences of old with new in text."},
+	{name = "described",      signature = "described(value, meta) -> Value",      doc = "Attaches lexicon metadata to value without changing its hash."},
+	{name = "import",         signature = "import(path) -> Value",                doc = "Imports a relative .lex file in declaration mode."},
+	{name = "assert",         signature = "assert(cond, message) -> Value",       doc = "Refuses evaluation when cond is false."},
+	{name = "plan",           signature = "plan(record) -> Plan",                 doc = "Tags a record as a declarative plan."},
+	{name = "recipe",         signature = "recipe(spec) -> Recipe",               doc = "Constructs a pure build recipe specification."},
+	{name = "store",          signature = "store(name, rights) -> Store",         doc = "Declares a capability-scoped store handle."},
+	{name = "github",         signature = "github(spec) -> Source",               doc = "Declares a pinned GitHub repository source."},
+	{name = "git",            signature = "git(spec) -> Source",                  doc = "Declares a pinned Git repository source."},
+	{name = "archive",        signature = "archive(spec) -> Source",              doc = "Declares a pinned archive source with provenance."},
+	{name = "github_release", signature = "github_release(spec) -> Source",       doc = "Declares a pinned GitHub release asset source."},
+}
+
+@(private = "file")
+LEX_KEYWORDS :: [16]string{
+	"let", "in", "if", "then", "else", "with", "match", "for",
+	"where", "true", "false", "and", "or", "not", "as", "import",
+}
+
+@(private = "file")
+Lpf_Server :: struct {
+	ch:                 transport.Channel,
+	store:              transport.Store,
+	rx_scratch:         []u8,
+	tx_scratch:         []u8,
+	alloc:              Allocator,
+	dirty_docs:         [LPF_MAX_DIRTY]u32,
+	dirty_count:        int,
+	shutdown_requested: bool,
+
+	// Reusable arena holding the most recently analyzed `.lex` document.
+	check_arena:          ^memory.Arena,
+	check_mark:           memory.Arena_Mark,
+	analyzed_valid:       bool,
+	analyzed_doc_id:      u32,
+	analyzed_rev:         u64,
+	analyzed_hash:        u64,
+	analyzed_len:         int,
+
+	diags:         [LPF_MAX_DIAGS]wire.Diagnostic_Input,
+	diag_count:    int,
+	bindings:      [LPF_MAX_BINDINGS]Lpf_Binding,
+	binding_count: int,
+
+	tok_buf:  [LPF_MAX_TOKS]wire.Semantic_Token,
+	comp_buf: [LPF_MAX_COMPS]wire.Completion_Input,
+	sym_buf:  [LPF_MAX_SYMS]wire.Symbol_Input,
+}
+
+@(private = "file")
+lpf_is_ident_char :: proc "contextless" (ch: u8) -> bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+}
+
+@(private = "file")
+lpf_is_keyword :: proc "contextless" (word: string) -> bool {
+	for kw in LEX_KEYWORDS {
+		if word == kw do return true
+	}
+	return false
+}
+
+@(private = "file")
+lpf_find_builtin :: proc "contextless" (word: string) -> (info: Lpf_Builtin, ok: bool) {
+	for b in LEX_BUILTINS {
+		if b.name == word do return b, true
+	}
+	return {}, false
+}
+
+@(private = "file")
+lpf_send :: proc "contextless" (s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) -> bool {
+	for _ in 0 ..< 2000 {
+		err := transport.provider_push(&s.ch, hdr, payload)
+		if err == .None do return true
+		if err != .Full do return false
+		hs := wire.Host_State(s.ch.ctrl.host_state.load(.Acquire))
+		if hs == .Closing || hs == .Closed || hs == .Dead do return false
+		transport.provider_wake_host(&s.ch)
+		_ = transport.provider_wait_readable(&s.ch, 1)
+	}
+	return false
+}
+
+@(private = "file")
+lpf_query_is_superseded :: proc "contextless" (s: ^Lpf_Server, slot: wire.Query_Slot, hdr: wire.Msg_Header) -> bool {
+	if wire.doc_is_stale(s.ch.ctrl, hdr.doc_id, hdr.rev) do return true
+	if wire.query_is_stale(s.ch.ctrl, slot, hdr.req_id) do return true
+	if wire.req_is_cancelled(s.ch.ctrl, hdr.req_id) do return true
+	return false
+}
+
+@(private = "file")
+lpf_mark_dirty :: proc(s: ^Lpf_Server, doc_id: u32) {
+	for i in 0 ..< s.dirty_count {
+		if s.dirty_docs[i] == doc_id do return
+	}
+	if s.dirty_count < LPF_MAX_DIRTY {
+		s.dirty_docs[s.dirty_count] = doc_id
+		s.dirty_count += 1
+	}
+}
+
+@(private = "file")
+lpf_hash_text :: proc "contextless" (src: string) -> u64 {
+	h := u64(14695981039346656037)
+	for b in transmute([]u8)src {
+		h = (h ~ u64(b)) * 1099511628211
+	}
+	return h
+}
+
+@(private = "file")
+lpf_copy_string :: proc(arena: ^memory.Arena, text: string) -> string {
+	if len(text) == 0 do return ""
+	buf, ok := memory.arena_allocate_bytes(arena, len(text), 1)
+	if !ok do return ""
+	_ = memory.bytes_copy(buf, transmute([]u8)text)
+	return transmute(string)buf
+}
+
+@(private = "file")
+lpf_extract_doc_comment :: proc(arena: ^memory.Arena, src: string, byte_off: u32) -> string {
+	if len(src) == 0 do return ""
+	pos := int(byte_off)
+	if pos > len(src) do pos = len(src)
+
+	// Walk back to start of current line.
+	line_start := pos
+	for line_start > 0 && src[line_start - 1] != '\n' {
+		line_start -= 1
+	}
+	if line_start == 0 do return ""
+
+	// Collect contiguous `//` lines immediately above `line_start`.
+	lines: [16]string
+	count := 0
+	cursor := line_start
+	for cursor > 0 && count < len(lines) {
+		prev_end := cursor - 1
+		if prev_end > 0 && src[prev_end - 1] == '\r' {
+			prev_end -= 1
+		}
+		prev_start := prev_end
+		for prev_start > 0 && src[prev_start - 1] != '\n' {
+			prev_start -= 1
+		}
+		line := strings.trim_space(src[prev_start:prev_end])
+		if !strings.has_prefix(line, "//") do break
+		body := strings.trim_prefix(line, "//")
+		if len(body) > 0 && body[0] == ' ' {
+			body = body[1:]
+		}
+		lines[count] = body
+		count += 1
+		cursor = prev_start
+	}
+	if count == 0 do return ""
+
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	for i := count - 1; i >= 0; i -= 1 {
+		if i < count - 1 {
+			_ = strings.builder_write_byte(&b, '\n')
+		}
+		_, _ = strings.builder_write_string(&b, lines[i])
+	}
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+lpf_node_type_name :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, idx: lex_parser.Node_Index) -> string {
+	if idx == lex_parser.NO_NODE || int(idx) < 0 || int(idx) >= tree.node_count {
+		return "Value"
+	}
+	node := tree.nodes[idx]
+	switch node.kind {
+	case .Integer:
+		return "Integer"
+	case .Text, .Text_Interp:
+		return "Text"
+	case .Boolean:
+		return "Boolean"
+	case .Hash:
+		return "Hash"
+	case .Member:
+		return "Member"
+	case .Record_Literal, .Record_Comp:
+		return "Record"
+	case .List_Literal:
+		return "List"
+	case .Function:
+		return "Function"
+	case .Binary:
+		return "Expression"
+	case .Call, .Pipe, .Let, .If, .Match, .Field_Select, .Name, .Negate, .Logical_Not:
+		return "Expression"
+	case .Condition, .Fact_Name, .Refused, .Field_Names, .Literal_Field, .Named_Argument,
+	     .Let_Binding, .Parameter, .Placeholder, .Pattern_Record, .Pattern_Field,
+	     .Match_Arm, .Match_Pat_Field, .Match_Pat_Wild, .Match_Pat_Bind:
+		return "Value"
+	}
+	return "Value"
+}
+
+@(private = "file")
+lpf_snippet_from :: proc(arena: ^memory.Arena, src: string, start: u32, max_len: int) -> string {
+	s := int(start)
+	if s < 0 || s >= len(src) do return ""
+	e := s
+	for e < len(src) && e - s < max_len {
+		ch := src[e]
+		if ch == '\n' || ch == '\r' do break
+		e += 1
+	}
+	trimmed := strings.trim_space(src[s:e])
+	if e < len(src) && src[e] != '\n' && src[e] != '\r' {
+		b := strings.builder_make(len(trimmed) + 4, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&b, trimmed)
+		_, _ = strings.builder_write_string(&b, "...")
+		return strings.to_string(&b)
+	}
+	return lpf_copy_string(arena, trimmed)
+}
+
+@(private = "file")
+lpf_make_signature :: proc(arena: ^memory.Arena, name: string, type_name: string, preview: string) -> string {
+	b := strings.builder_make(len(name) + len(type_name) + len(preview) + 8, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, name)
+	if len(type_name) > 0 {
+		_, _ = strings.builder_write_string(&b, ": ")
+		_, _ = strings.builder_write_string(&b, type_name)
+	}
+	if len(preview) > 0 {
+		_, _ = strings.builder_write_string(&b, " = ")
+		_, _ = strings.builder_write_string(&b, preview)
+	}
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+lpf_add_binding :: proc(s: ^Lpf_Server, b: Lpf_Binding) -> i32 {
+	if s.binding_count >= LPF_MAX_BINDINGS do return -1
+	idx := i32(s.binding_count)
+	s.bindings[s.binding_count] = b
+	s.binding_count += 1
+	return idx
+}
+
+@(private = "file")
+lpf_collect_bindings :: proc(
+	s:          ^Lpf_Server,
+	tree:       ^lex_parser.Syntax_Tree,
+	node_idx:   lex_parser.Node_Index,
+	parent_idx: i32,
+	owner_name: string,
+	depth:      int,
+) {
+	if depth > 64 || node_idx == lex_parser.NO_NODE || int(node_idx) < 0 || int(node_idx) >= tree.node_count {
+		return
+	}
+	node := tree.nodes[node_idx]
+	src := tree.text
+
+	switch node.kind {
+	case .Let:
+		start := int(node.a)
+		count := int(node.b)
+		if start < 0 || start + count > tree.extra_count do return
+		for i in 0 ..< count {
+			child := tree.extra_children[start + i]
+			lpf_collect_bindings(s, tree, child, parent_idx, "", depth + 1)
+		}
+	case .Let_Binding:
+		val_idx := lex_parser.Node_Index(node.a)
+		if (node.sub & lex_parser.LET_BINDING_PATTERN) != 0 {
+			pat_idx := lex_parser.Node_Index(node.b)
+			lpf_collect_bindings(s, tree, pat_idx, parent_idx, "", depth + 1)
+			lpf_collect_bindings(s, tree, val_idx, parent_idx, "", depth + 1)
+			return
+		}
+		if int(node.span_off) <= int(node.b) && int(node.b) <= len(src) {
+			name := lpf_copy_string(s.check_arena, src[node.span_off:node.b])
+			tname := lpf_node_type_name(tree, val_idx)
+			sym_k := wire.Symbol_Kind.Variable
+			comp_k := wire.Completion_Kind.Variable
+			if val_idx != lex_parser.NO_NODE && int(val_idx) < tree.node_count {
+				if tree.nodes[val_idx].kind == .Function {
+					sym_k = .Function
+					comp_k = .Function
+				} else if tree.nodes[val_idx].kind == .Record_Literal {
+					sym_k = .Struct
+				}
+			}
+			preview := ""
+			if val_idx != lex_parser.NO_NODE && int(val_idx) < tree.node_count {
+				preview = lpf_snippet_from(s.check_arena, src, tree.nodes[val_idx].span_off, 64)
+			}
+			sig := lpf_make_signature(s.check_arena, name, tname, preview)
+			doc := lpf_extract_doc_comment(s.check_arena, src, node.span_off)
+			new_parent := lpf_add_binding(s, Lpf_Binding{
+				name        = name,
+				owner_name  = "",
+				start       = node.span_off,
+				length      = node.b - node.span_off,
+				full_start  = node.span_off,
+				full_length = node.b - node.span_off,
+				sym_kind    = sym_k,
+				comp_kind   = comp_k,
+				parent_idx  = parent_idx,
+				type_name   = tname,
+				signature   = sig,
+				doc         = doc,
+			})
+			lpf_collect_bindings(s, tree, val_idx, new_parent, name, depth + 1)
+		}
+	case .Record_Literal:
+		start := int(node.a)
+		count := int(node.b)
+		if start < 0 || start + count > tree.extra_count do return
+		for i in 0 ..< count {
+			child := tree.extra_children[start + i]
+			lpf_collect_bindings(s, tree, child, parent_idx, owner_name, depth + 1)
+		}
+	case .Literal_Field:
+		val_idx := lex_parser.Node_Index(node.a)
+		if int(node.span_off) <= int(node.b) && int(node.b) <= len(src) {
+			name := lpf_copy_string(s.check_arena, src[node.span_off:node.b])
+			tname := lpf_node_type_name(tree, val_idx)
+			preview := ""
+			if val_idx != lex_parser.NO_NODE && int(val_idx) < tree.node_count {
+				preview = lpf_snippet_from(s.check_arena, src, tree.nodes[val_idx].span_off, 64)
+			}
+			sig := lpf_make_signature(s.check_arena, name, tname, preview)
+			doc := lpf_extract_doc_comment(s.check_arena, src, node.span_off)
+			new_parent := lpf_add_binding(s, Lpf_Binding{
+				name        = name,
+				owner_name  = owner_name,
+				start       = node.span_off,
+				length      = node.b - node.span_off,
+				full_start  = node.span_off,
+				full_length = node.b - node.span_off,
+				sym_kind    = .Field,
+				comp_kind   = .Field,
+				parent_idx  = parent_idx,
+				type_name   = tname,
+				signature   = sig,
+				doc         = doc,
+			})
+			lpf_collect_bindings(s, tree, val_idx, new_parent, name, depth + 1)
+		}
+	case .Function:
+		start := int(node.a)
+		count := int(node.aux)
+		if start < 0 || start + count > tree.extra_count do return
+		for i in 0 ..< count {
+			child := tree.extra_children[start + i]
+			lpf_collect_bindings(s, tree, child, parent_idx, "", depth + 1)
+		}
+	case .Parameter:
+		if int(node.span_off) <= int(node.a) && int(node.a) <= len(src) {
+			name := lpf_copy_string(s.check_arena, src[node.span_off:node.a])
+			sig := lpf_make_signature(s.check_arena, name, "Parameter", "")
+			_ = lpf_add_binding(s, Lpf_Binding{
+				name        = name,
+				owner_name  = "",
+				start       = node.span_off,
+				length      = node.a - node.span_off,
+				full_start  = node.span_off,
+				full_length = node.a - node.span_off,
+				sym_kind    = .Variable,
+				comp_kind   = .Variable,
+				parent_idx  = parent_idx,
+				type_name   = "Parameter",
+				signature   = sig,
+				doc         = "",
+			})
+		}
+	case .Pattern_Record:
+		start := int(node.a)
+		count := int(node.b)
+		if start < 0 || start + count > tree.extra_count do return
+		for i in 0 ..< count {
+			child := tree.extra_children[start + i]
+			lpf_collect_bindings(s, tree, child, parent_idx, "", depth + 1)
+		}
+	case .Pattern_Field:
+		if int(node.span_off) <= int(node.b) && int(node.b) <= len(src) {
+			name := lpf_copy_string(s.check_arena, src[node.span_off:node.b])
+			sig := lpf_make_signature(s.check_arena, name, "Field", "")
+			_ = lpf_add_binding(s, Lpf_Binding{
+				name        = name,
+				owner_name  = "",
+				start       = node.span_off,
+				length      = node.b - node.span_off,
+				full_start  = node.span_off,
+				full_length = node.b - node.span_off,
+				sym_kind    = .Variable,
+				comp_kind   = .Variable,
+				parent_idx  = parent_idx,
+				type_name   = "Field",
+				signature   = sig,
+				doc         = "",
+			})
+		}
+	case .Binary:
+		lpf_collect_bindings(s, tree, lex_parser.Node_Index(node.a), parent_idx, owner_name, depth + 1)
+		lpf_collect_bindings(s, tree, lex_parser.Node_Index(node.b), parent_idx, owner_name, depth + 1)
+	case .Pipe:
+		lpf_collect_bindings(s, tree, lex_parser.Node_Index(node.a), parent_idx, "", depth + 1)
+		lpf_collect_bindings(s, tree, lex_parser.Node_Index(node.b), parent_idx, "", depth + 1)
+	case .Call:
+		start := int(node.a)
+		count := int(node.aux)
+		if start < 0 || start + count > tree.extra_count do return
+		for i in 0 ..< count {
+			child := tree.extra_children[start + i]
+			lpf_collect_bindings(s, tree, child, parent_idx, owner_name, depth + 1)
+		}
+	case .Named_Argument:
+		lpf_collect_bindings(s, tree, lex_parser.Node_Index(node.a), parent_idx, "", depth + 1)
+	case .If:
+		start := int(node.a)
+		count := int(node.aux)
+		if start < 0 || start + count > tree.extra_count do return
+		for i in 0 ..< count {
+			child := tree.extra_children[start + i]
+			lpf_collect_bindings(s, tree, child, parent_idx, "", depth + 1)
+		}
+	case .List_Literal, .Match, .Record_Comp:
+		start := int(node.a)
+		count := int(node.b)
+		if start < 0 || start + count > tree.extra_count do return
+		for i in 0 ..< count {
+			child := tree.extra_children[start + i]
+			lpf_collect_bindings(s, tree, child, parent_idx, "", depth + 1)
+		}
+	case .Match_Arm:
+		start := int(node.a)
+		count := int(node.aux)
+		if start < 0 || start + count > tree.extra_count do return
+		for i in 0 ..< count {
+			child := tree.extra_children[start + i]
+			lpf_collect_bindings(s, tree, child, parent_idx, "", depth + 1)
+		}
+	case .Field_Select, .Negate, .Logical_Not:
+		lpf_collect_bindings(s, tree, lex_parser.Node_Index(node.a), parent_idx, "", depth + 1)
+	case .Integer, .Text, .Name, .Condition, .Fact_Name, .Refused, .Field_Names,
+	     .Member, .Hash, .Boolean, .Placeholder, .Text_Interp, .Match_Pat_Field,
+	     .Match_Pat_Wild, .Match_Pat_Bind:
+	}
+}
+
+@(private = "file")
+lpf_ensure_analyzed :: proc(s: ^Lpf_Server, doc: ^transport.Document) -> bool {
+	if s.analyzed_valid && s.analyzed_doc_id == doc.doc_id && s.analyzed_rev == doc.rev {
+		return true
+	}
+
+	src := string(transport.store_text(doc))
+	chash := lpf_hash_text(src)
+	if s.analyzed_valid && s.analyzed_doc_id == doc.doc_id && s.analyzed_len == len(src) && s.analyzed_hash == chash {
+		s.analyzed_rev = doc.rev
+		return true
+	}
+
+	memory.arena_reset(s.check_arena, s.check_mark)
+	s.analyzed_valid = false
+	s.diag_count = 0
+	s.binding_count = 0
+
+	node_cap := max(len(src) + 64, lex_tools.LINT_INLINE_NODE_CAPACITY)
+	int_cap := max(len(src) / 4 + 32, lex_tools.LINT_INLINE_INT_CONST_CAPACITY)
+
+	nodes, ok_n := memory.arena_allocate_slice_uninitialized(s.check_arena, lex_parser.Ast_Node, node_cap)
+	extra, ok_e := memory.arena_allocate_slice_uninitialized(s.check_arena, lex_parser.Node_Index, node_cap)
+	scratch, ok_s := memory.arena_allocate_slice_uninitialized(s.check_arena, lex_parser.Node_Index, node_cap)
+	ints, ok_i := memory.arena_allocate_slice_uninitialized(s.check_arena, i64, int_cap)
+	if !(ok_n && ok_e && ok_s && ok_i) {
+		return false
+	}
+
+	storage := lex_parser.Tree_Storage{
+		nodes            = nodes,
+		extra_children   = extra,
+		scratch_children = scratch,
+		int_consts       = ints,
+	}
+
+	// 1. Run static linter (includes lexer + parser + semantic lint diagnostics).
+	lint_diags: [LPF_MAX_DIAGS]lex_tools.Lint_Diagnostic
+	count, _ := lex_tools.lex_lint_with_storage(src, storage, lint_diags[:])
+	msg_buf: [CLI_MESSAGE_BUFFER_BYTES]u8
+	for i in 0 ..< count {
+		if s.diag_count >= LPF_MAX_DIAGS do break
+		d := lint_diags[i]
+		start := d.place.offset
+		dlen := u32(1)
+		if d.end > start {
+			dlen = d.end - start
+		}
+		if int(start) > len(src) {
+			start = u32(len(src))
+			dlen = 0
+		} else if int(start + dlen) > len(src) {
+			dlen = u32(len(src)) - start
+		}
+		sev := wire.Severity.Error if d.severity == .Error else wire.Severity.Warning
+		msg := lpf_copy_string(s.check_arena, lex_tools.lint_diagnostic_message(d, msg_buf[:]))
+		code := lex_tools.lint_kind_name(d.kind)
+		s.diags[s.diag_count] = wire.Diagnostic_Input{
+			start    = start,
+			len      = dlen,
+			severity = sev,
+			code     = code,
+			message  = msg,
+		}
+		s.diag_count += 1
+	}
+
+	// 2. Parse AST to extract top-level and record bindings for symbols, hover, definition, completion.
+	tree: lex_parser.Syntax_Tree
+	lex_parser.parse_declaration(src, storage, &tree)
+	if tree.root != lex_parser.NO_NODE {
+		lpf_collect_bindings(s, &tree, tree.root, -1, "", 0)
+	}
+
+	s.analyzed_doc_id = doc.doc_id
+	s.analyzed_rev = doc.rev
+	s.analyzed_hash = chash
+	s.analyzed_len = len(src)
+	s.analyzed_valid = true
+	return true
+}
+
+@(private = "file")
+lpf_publish_diagnostics :: proc(s: ^Lpf_Server, doc_id: u32) {
+	doc := transport.store_get(&s.store, doc_id)
+	if doc == nil || !doc.complete do return
+	if wire.doc_is_stale(s.ch.ctrl, doc_id, doc.rev) do return
+
+	_ = lpf_ensure_analyzed(s, doc)
+	if wire.doc_is_stale(s.ch.ctrl, doc_id, doc.rev) do return
+
+	payload, enc_ok := wire.encode_diagnostics(s.tx_scratch, s.diags[:s.diag_count])
+	if !enc_ok {
+		payload, enc_ok = wire.encode_diagnostics(s.tx_scratch, nil)
+		if !enc_ok do return
+	}
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Diagnostics,
+		doc_id = doc_id,
+		req_id = 0,
+		rev    = doc.rev,
+	}, payload)
+}
+
+@(private = "file")
+lpf_word_at :: proc "contextless" (src: string, byte_offset: u32) -> (word: string, start: u32, wlen: u32, owner: string) {
+	n := len(src)
+	if n == 0 do return "", 0, 0, ""
+	pos := int(byte_offset)
+	if pos > n do pos = n
+	if pos == n && pos > 0 && !lpf_is_ident_char(src[pos - 1]) do return "", byte_offset, 0, ""
+	if pos < n && !lpf_is_ident_char(src[pos]) {
+		if pos > 0 && lpf_is_ident_char(src[pos - 1]) {
+			pos -= 1
+		} else {
+			return "", byte_offset, 0, ""
+		}
+	}
+	s := pos
+	for s > 0 && lpf_is_ident_char(src[s - 1]) do s -= 1
+	e := pos
+	for e < n && lpf_is_ident_char(src[e]) do e += 1
+
+	qual := ""
+	if s >= 2 && src[s - 1] == '.' {
+		qe := s - 1
+		qs := qe
+		for qs > 0 && lpf_is_ident_char(src[qs - 1]) do qs -= 1
+		if qs < qe do qual = src[qs:qe]
+	}
+	return src[s:e], u32(s), u32(e - s), qual
+}
+
+@(private = "file")
+lpf_prefix_before :: proc "contextless" (src: string, byte_offset: u32) -> (prefix: string, start: u32, plen: u32, dot_owner: string) {
+	n := len(src)
+	pos := int(byte_offset)
+	if pos > n do pos = n
+	s := pos
+	for s > 0 && lpf_is_ident_char(src[s - 1]) do s -= 1
+	owner := ""
+	if s >= 2 && src[s - 1] == '.' {
+		qe := s - 1
+		qs := qe
+		for qs > 0 && lpf_is_ident_char(src[qs - 1]) do qs -= 1
+		if qs < qe do owner = src[qs:qe]
+	}
+	return src[s:pos], u32(s), u32(pos - s), owner
+}
+
+@(private = "file")
+lpf_find_binding :: proc "contextless" (s: ^Lpf_Server, name: string, owner: string) -> (idx: int, found: bool) {
+	if len(owner) > 0 {
+		for i in 0 ..< s.binding_count {
+			b := s.bindings[i]
+			if b.owner_name == owner && b.name == name {
+				return i, true
+			}
+		}
+	}
+	// Prefer top-level / non-field bindings first when unqualified.
+	for i in 0 ..< s.binding_count {
+		b := s.bindings[i]
+		if len(b.owner_name) == 0 && b.name == name {
+			return i, true
+		}
+	}
+	for i in 0 ..< s.binding_count {
+		if s.bindings[i].name == name {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+// ---- Query handlers ----
+
+@(private = "file")
+lpf_emit_token :: proc(
+	s:          ^Lpf_Server,
+	out_count:  ^int,
+	max_out:    int,
+	base_byte:  ^u32,
+	prev_start: ^u32,
+	truncated:  ^bool,
+	tok_start:  u32,
+	tok_len:    u32,
+	kind:       wire.Token_Kind,
+) -> bool {
+	if tok_len == 0 do return true
+	if out_count^ >= max_out {
+		truncated^ = true
+		return false
+	}
+	if out_count^ == 0 {
+		base_byte^ = tok_start
+		prev_start^ = tok_start
+	}
+	s.tok_buf[out_count^] = wire.Semantic_Token{
+		delta_start = tok_start - prev_start^,
+		len         = tok_len,
+		kind        = kind,
+	}
+	prev_start^ = tok_start
+	out_count^ += 1
+	return true
+}
+
+@(private = "file")
+lpf_handle_tokens :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Tokens, hdr) do return
+	q, qok := wire.decode_query_range(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	src := string(transport.store_text(doc))
+	range_end := u32(len(src))
+	if q.len > 0 && q.start + q.len < range_end {
+		range_end = q.start + q.len
+	}
+
+	max_out := (len(s.tx_scratch) - size_of(wire.Tokens_Header)) / size_of(wire.Semantic_Token)
+	if max_out > LPF_MAX_TOKS do max_out = LPF_MAX_TOKS
+
+	out_count := 0
+	base_byte := u32(0)
+	prev_start := u32(0)
+	truncated := false
+
+	pos := 0
+	for pos < len(src) {
+		ch := src[pos]
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			pos += 1
+			continue
+		}
+		if console_language.comment_starts(src, pos) {
+			cend := console_language.comment_end(src, pos)
+			cstart := u32(pos)
+			clen := u32(cend - pos)
+			pos = cend
+			if cstart + clen <= q.start do continue
+			if cstart >= range_end do break
+			if !lpf_emit_token(s, &out_count, max_out, &base_byte, &prev_start, &truncated, cstart, clen, .Comment) {
+				break
+			}
+			continue
+		}
+
+		tok := console_language.token_next(src, pos, true)
+		if tok.kind == .None || tok.end <= pos do break
+		pos = tok.end
+
+		tstart := u32(tok.start)
+		tlen := u32(tok.end - tok.start)
+		if tstart + tlen <= q.start do continue
+		if tstart >= range_end do break
+
+		kind := wire.Token_Kind.Plain
+		switch tok.kind {
+		case .Name:
+			word := src[tok.start:tok.end]
+			if lpf_is_keyword(word) {
+				kind = .Keyword
+			} else if _, is_bi := lpf_find_builtin(word); is_bi {
+				kind = .Func
+			} else {
+				kind = .Variable
+			}
+		case .Number, .Hash:
+			kind = .Number
+		case .Text, .Text_Unfinished:
+			kind = .Str
+		case .Member:
+			kind = .Enum_Member
+		case .Operator, .Pipe, .Function_Arrow, .Arrow, .Bar:
+			kind = .Operator
+		case .None, .Unknown:
+			continue
+		}
+
+		if !lpf_emit_token(s, &out_count, max_out, &base_byte, &prev_start, &truncated, tstart, tlen, kind) {
+			break
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_tokens(s.tx_scratch, base_byte, s.tok_buf[:out_count])
+	if !enc_ok do return
+	flags := u16(0)
+	if truncated do flags |= wire.FLAG_TRUNCATED
+	if q.len > 0 do flags |= wire.FLAG_PARTIAL
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Tokens_Result,
+		flags  = flags,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_hover :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Hover, hdr) do return
+	q, qok := wire.decode_query_pos(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_analyzed(s, doc)
+	src := string(transport.store_text(doc))
+	word, wstart, wlen, owner := lpf_word_at(src, q.byte_offset)
+
+	hover_in := wire.Hover_Input{
+		start       = wstart,
+		len         = wlen,
+		symbol_kind = .Variable,
+		def_doc_id  = hdr.doc_id,
+	}
+
+	if len(word) > 0 && s.analyzed_valid {
+		if idx, found := lpf_find_binding(s, word, owner); found {
+			b := s.bindings[idx]
+			hover_in.has_hover = true
+			hover_in.symbol_kind = b.sym_kind
+			hover_in.name = b.name
+			hover_in.signature = b.signature
+			hover_in.doc = b.doc
+			hover_in.has_def = true
+			hover_in.def_start = b.start
+			hover_in.def_len = b.length
+			hover_in.def_path = doc.path
+		} else if bi, is_bi := lpf_find_builtin(word); is_bi {
+			hover_in.has_hover = true
+			hover_in.symbol_kind = .Function
+			hover_in.name = bi.name
+			hover_in.signature = bi.signature
+			hover_in.doc = bi.doc
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_hover(s.tx_scratch, hover_in)
+	if !enc_ok do return
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Hover_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_definition :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Definition, hdr) do return
+	q, qok := wire.decode_query_pos(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_analyzed(s, doc)
+	src := string(transport.store_text(doc))
+	word, _, _, owner := lpf_word_at(src, q.byte_offset)
+
+	locs: [1]wire.Location_Input
+	count := 0
+	if len(word) > 0 && s.analyzed_valid {
+		if idx, found := lpf_find_binding(s, word, owner); found {
+			b := s.bindings[idx]
+			locs[0] = wire.Location_Input{
+				doc_id = hdr.doc_id,
+				start  = b.start,
+				len    = b.length,
+				path   = doc.path,
+			}
+			count = 1
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_locations(s.tx_scratch, locs[:count])
+	if !enc_ok do return
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Locations_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_completion :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Completion, hdr) do return
+	q, qok := wire.decode_query_completion(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_analyzed(s, doc)
+	src := string(transport.store_text(doc))
+	prefix, rep_start, rep_len, dot_owner := lpf_prefix_before(src, q.byte_offset)
+
+	comp_count := 0
+	if len(dot_owner) > 0 {
+		// Record field completion for `owner.<prefix>`.
+		for i in 0 ..< s.binding_count {
+			if comp_count >= LPF_MAX_COMPS do break
+			b := s.bindings[i]
+			if b.owner_name != dot_owner do continue
+			if len(prefix) > 0 && !strings.has_prefix(b.name, prefix) do continue
+			score := u16(150)
+			if b.name == prefix do score = 220
+			s.comp_buf[comp_count] = wire.Completion_Input{
+				kind        = .Field,
+				score       = score,
+				label       = b.name,
+				detail      = b.signature,
+				insert_text = b.name,
+			}
+			comp_count += 1
+		}
+	} else {
+		// In-scope bindings first.
+		for i in 0 ..< s.binding_count {
+			if comp_count >= LPF_MAX_COMPS do break
+			b := s.bindings[i]
+			if len(b.owner_name) > 0 do continue
+			if len(prefix) > 0 && !strings.has_prefix(b.name, prefix) do continue
+			dup := false
+			for j in 0 ..< comp_count {
+				if s.comp_buf[j].label == b.name {
+					dup = true
+					break
+				}
+			}
+			if dup do continue
+			score := u16(120)
+			if b.name == prefix do score = 200
+			s.comp_buf[comp_count] = wire.Completion_Input{
+				kind        = b.comp_kind,
+				score       = score,
+				label       = b.name,
+				detail      = b.signature,
+				insert_text = b.name,
+			}
+			comp_count += 1
+		}
+		// Builtins.
+		for bi in LEX_BUILTINS {
+			if comp_count >= LPF_MAX_COMPS do break
+			if len(prefix) > 0 && !strings.has_prefix(bi.name, prefix) do continue
+			score := u16(90)
+			if bi.name == prefix do score = 180
+			s.comp_buf[comp_count] = wire.Completion_Input{
+				kind        = .Function,
+				score       = score,
+				label       = bi.name,
+				detail      = bi.signature,
+				insert_text = bi.name,
+			}
+			comp_count += 1
+		}
+		// Keywords.
+		for kw in LEX_KEYWORDS {
+			if comp_count >= LPF_MAX_COMPS do break
+			if len(prefix) > 0 && !strings.has_prefix(kw, prefix) do continue
+			s.comp_buf[comp_count] = wire.Completion_Input{
+				kind        = .Keyword,
+				score       = 60,
+				label       = kw,
+				detail      = "keyword",
+				insert_text = kw,
+			}
+			comp_count += 1
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_completions(s.tx_scratch, rep_start, rep_len, s.comp_buf[:comp_count])
+	if !enc_ok {
+		out_pay, enc_ok = wire.encode_completions(s.tx_scratch, rep_start, rep_len, nil)
+		if !enc_ok do return
+	}
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Completion_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_symbols :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Symbols, hdr) do return
+	query := ""
+	if len(payload) > 0 {
+		qstr, qok := wire.decode_query_symbols(payload)
+		if !qok do return
+		query = qstr
+	}
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_analyzed(s, doc)
+	sym_count := 0
+	if s.analyzed_valid {
+		for i in 0 ..< s.binding_count {
+			if sym_count >= LPF_MAX_SYMS do break
+			b := s.bindings[i]
+			if len(query) > 0 && !strings.contains(b.name, query) do continue
+			s.sym_buf[sym_count] = wire.Symbol_Input{
+				start      = b.full_start,
+				len        = b.full_length,
+				sel_start  = b.start,
+				sel_len    = b.length,
+				kind       = b.sym_kind,
+				parent_idx = b.parent_idx if len(query) == 0 else -1,
+				name       = b.name,
+				detail     = b.signature,
+			}
+			sym_count += 1
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_symbols(s.tx_scratch, s.sym_buf[:sym_count])
+	if !enc_ok {
+		out_pay, enc_ok = wire.encode_symbols(s.tx_scratch, nil)
+		if !enc_ok do return
+	}
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Symbols_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_message :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	switch hdr.kind {
+	case .Hello:
+		if out_pay, enc_ok := wire.encode_hello_ack(s.tx_scratch, LPF_PROVIDER_CAPS, LPF_PROVIDER_NAME); enc_ok {
+			_ = lpf_send(s, wire.Msg_Header{kind = .Hello_Ack, req_id = hdr.req_id}, out_pay)
+		}
+	case .Shutdown:
+		s.shutdown_requested = true
+		_ = lpf_send(s, wire.Msg_Header{kind = .Shutdown_Ack, req_id = hdr.req_id}, nil)
+	case .Doc_Open, .Doc_Sync:
+		if xfer, xok := wire.decode_doc_transfer(payload); xok {
+			complete, ok := transport.store_apply_transfer(&s.store, hdr.doc_id, hdr.rev, hdr.flags, xfer)
+			if ok && complete do lpf_mark_dirty(s, hdr.doc_id)
+		}
+	case .Doc_Edit:
+		if decoded, dok := wire.decode_doc_edits(payload); dok {
+			if transport.store_apply_edits(&s.store, hdr.doc_id, hdr.rev, decoded) {
+				lpf_mark_dirty(s, hdr.doc_id)
+			}
+		}
+	case .Doc_Close:
+		transport.store_close(&s.store, hdr.doc_id)
+		if s.analyzed_valid && s.analyzed_doc_id == hdr.doc_id {
+			s.analyzed_valid = false
+		}
+	case .Doc_Save, .Cancel:
+	case .Query_Tokens:
+		lpf_handle_tokens(s, hdr, payload)
+	case .Query_Hover:
+		lpf_handle_hover(s, hdr, payload)
+	case .Query_Definition:
+		lpf_handle_definition(s, hdr, payload)
+	case .Query_Completion:
+		lpf_handle_completion(s, hdr, payload)
+	case .Query_Symbols:
+		lpf_handle_symbols(s, hdr, payload)
+	case .Query_Signature, .Query_References, .Pad, .Hello_Ack, .Shutdown_Ack,
+	     .Error_Response, .Diagnostics, .Tokens_Result, .Hover_Result,
+	     .Locations_Result, .Completion_Result, .Symbols_Result, .Progress,
+	     .Signature_Result:
+	}
+}
+
+lpf_parse_u64 :: proc "contextless" (s: string) -> (val: u64, ok: bool) {
+	if len(s) == 0 do return 0, false
+	acc := u64(0)
+	for i in 0 ..< len(s) {
+		ch := s[i]
+		if ch < '0' || ch > '9' do return 0, false
+		acc = acc * 10 + u64(ch - '0')
+	}
+	return acc, true
+}
+
+cmd_lpf :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) -> int {
+	fd := i32(-1)
+	shm_size := u64(0)
+	i := 0
+	for i < len(args) {
+		arg := args[i]
+		if arg == "--lpf-fd" && i + 1 < len(args) {
+			v, ok := lpf_parse_u64(args[i + 1])
+			if !ok {
+				write_err_fmt("{}: invalid --lpf-fd value \"{}\"\n", style_error(arena, err_style, "lex lpf"), args[i + 1])
+				return EXIT_USAGE
+			}
+			fd = i32(v)
+			i += 2
+		} else if arg == "--lpf-size" && i + 1 < len(args) {
+			v, ok := lpf_parse_u64(args[i + 1])
+			if !ok {
+				write_err_fmt("{}: invalid --lpf-size value \"{}\"\n", style_error(arena, err_style, "lex lpf"), args[i + 1])
+				return EXIT_USAGE
+			}
+			shm_size = v
+			i += 2
+		} else {
+			write_err_fmt("{}: unknown option \"{}\"\n", style_error(arena, err_style, "lex lpf"), arg)
+			return EXIT_USAGE
+		}
+	}
+	if fd < 0 || shm_size < u64(wire.CONTROL_HEADER_SIZE) {
+		write_err_fmt("{}: requires --lpf-fd <fd> --lpf-size <bytes>\n", style_error(arena, err_style, "lex lpf"))
+		return EXIT_USAGE
+	}
+	return run_lpf_server(arena, fd, shm_size)
+}
+
+run_lpf_server :: proc(arena: ^memory.Arena, fd: i32, shm_size: u64) -> int {
+	if !wire.validate_layout() do return 10
+	if arena == nil || fd < 0 || shm_size < u64(wire.CONTROL_HEADER_SIZE) do return 2
+
+	ch, ch_ok := transport.channel_attach_shm(fd, shm_size)
+	if !ch_ok do return 3
+	defer transport.channel_destroy(&ch)
+
+	alloc := os.heap_allocator()
+	scratch_size := int(ch.geom.ed_cap / 2)
+	if int(ch.geom.prov_cap / 2) > scratch_size do scratch_size = int(ch.geom.prov_cap / 2)
+	if scratch_size < 4096 do scratch_size = 4096
+
+	rx, rx_err := memory.make_slice(u8, scratch_size, alloc)
+	if rx_err != .None do return 5
+	defer memory.free(rx, alloc)
+	tx, tx_err := memory.make_slice(u8, scratch_size, alloc)
+	if tx_err != .None do return 5
+	defer memory.free(tx, alloc)
+
+	srv, srv_err := memory.new(Lpf_Server, alloc)
+	if srv_err != .None do return 5
+	defer memory.free(srv, alloc)
+
+	srv.ch = ch
+	transport.store_init(&srv.store, alloc)
+	defer transport.store_destroy(&srv.store)
+	srv.rx_scratch = rx
+	srv.tx_scratch = tx
+	srv.alloc = alloc
+	srv.check_arena = arena
+	srv.check_mark = memory.arena_mark(arena)
+
+	transport.set_parent_death_signal()
+	srv.ch.ctrl.provider_pid.store(transport.current_pid(), .Release)
+	srv.ch.ctrl.provider_state.store(u32(wire.Provider_State.Ready), .Seq_Cst)
+	transport.provider_wake_host(&srv.ch)
+
+	for !srv.shutdown_requested {
+		for {
+			hdr, payload, pop_err := transport.provider_pop(&srv.ch, srv.rx_scratch)
+			if pop_err == .Empty do break
+			if pop_err != .None {
+				srv.ch.ctrl.provider_state.store(u32(wire.Provider_State.Crashed), .Seq_Cst)
+				transport.provider_wake_host(&srv.ch)
+				return 6
+			}
+			lpf_handle_message(srv, hdr, payload)
+			if srv.shutdown_requested do break
+		}
+		if srv.shutdown_requested do break
+
+		for srv.dirty_count > 0 && !wire.ring_has_data(srv.ch.ed_ring) {
+			doc_id := srv.dirty_docs[0]
+			for k in 1 ..< srv.dirty_count {
+				srv.dirty_docs[k - 1] = srv.dirty_docs[k]
+			}
+			srv.dirty_count -= 1
+			lpf_publish_diagnostics(srv, doc_id)
+		}
+
+		hs := wire.Host_State(srv.ch.ctrl.host_state.load(.Acquire))
+		if hs == .Closing || hs == .Closed || hs == .Dead do break
+		if srv.dirty_count > 0 || wire.ring_has_data(srv.ch.ed_ring) do continue
+		_ = transport.provider_wait_readable(&srv.ch, 100)
+	}
+
+	srv.ch.ctrl.provider_state.store(u32(wire.Provider_State.Closed), .Seq_Cst)
+	transport.provider_wake_host(&srv.ch)
+	return 0
+}

@@ -1,0 +1,267 @@
+#module lpf_test
+
+// Live shared-memory end-to-end test of `lex lpf` over `std:devenv/lpf/wire`
+// and `std:devenv/lpf/transport`.
+
+#import "base:target"
+#import "std:devenv/lpf/transport"
+#import "std:devenv/lpf/wire"
+#import "std:os"
+#import "std:strings"
+
+// run: run_all() == 0
+
+RING_CAP :: u32(256 * 1024)
+LEX_CAPS :: wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | wire.CAP_HOVER | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SYMBOLS
+
+recv_msg :: proc(ch: ^transport.Channel, scratch: []u8) -> (hdr: wire.Msg_Header, payload: []u8, ok: bool) {
+	for _ in 0 ..< 500 {
+		h, p, err := transport.host_pop(ch, scratch)
+		if err == .None do return h, p, true
+		if err != .Empty do return {}, nil, false
+		_ = transport.host_wait_readable(ch, 20)
+	}
+	return {}, nil, false
+}
+
+find_substring_offset :: proc(haystack: string, needle: string) -> (off: u32, ok: bool) {
+	idx := strings.index_string(haystack, needle)
+	if idx < 0 do return 0, false
+	return u32(idx), true
+}
+
+run_all :: proc() -> int {
+	if !wire.validate_layout() do return 1
+
+	#if target.OS != .Linux {
+		return 0
+	} else {
+		bin_path := "build/lex"
+		if !os.exists(bin_path) do return 2
+
+		sup: transport.Supervisor
+		transport.supervisor_init(&sup, bin_path, RING_CAP, RING_CAP)
+		if !transport.supervisor_start(&sup) do return 3
+		defer transport.supervisor_stop(&sup, graceful = true)
+
+		if !transport.supervisor_wait_ready(&sup, 5000) do return 4
+
+		ch := &sup.channel
+		tx_buf: [32 * 1024]u8
+		rx_buf: [64 * 1024]u8
+		req_id := u64(1)
+
+		// 1. Hello -> Hello_Ack
+		{
+			pay, enc_ok := wire.encode_hello(tx_buf[:], LEX_CAPS, "lex-lpf-test", ".")
+			if !enc_ok do return 10
+			if transport.host_push(ch, wire.Msg_Header{kind = .Hello, req_id = req_id}, pay) != .None do return 10
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Hello_Ack || hdr.req_id != req_id do return 11
+			ack, dok := wire.decode_hello_ack(rpay)
+			if !dok || ack.provider_name != "lex-lpf" do return 12
+			if ack.caps != LEX_CAPS do return 13
+			req_id += 1
+		}
+
+		// 2. Doc_Open valid .lex document -> 0 diagnostics
+		doc_id := u32(1)
+		doc_path := "/tmp/lex_lpf_test_doc.lex"
+		src_v1 := "let\n  // Base cache configuration.\n  base = { host = \"cache.modus.systems\", memory = 64 MiB },\n  cfg = extend(base, { port = 8080 })\nin\n  { a = base.host, b = cfg }\n"
+
+		{
+			if transport.host_send_doc_transfer(ch, .Doc_Open, doc_id, 1, "lex", doc_path, transmute([]u8)src_v1, tx_buf[:]) != .None {
+				return 20
+			}
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Diagnostics || hdr.doc_id != doc_id || hdr.rev != 1 do return 21
+			diags, dok := wire.decode_diagnostics(rpay)
+			if !dok || len(diags.records) != 0 do return 22
+		}
+
+		// 3. Doc_Edit introducing duplicate record field -> >= 1 diagnostic with exact span
+		mem_off, mem_ok := find_substring_offset(src_v1, "memory = 64 MiB")
+		if !mem_ok do return 30
+		dup_text := "host = \"dup\", memory = 64 MiB"
+		{
+			wire.doc_publish_rev(ch.ctrl, doc_id, 2)
+			edits := [1]wire.Edit_Input{{start = mem_off, old_len = u32(len("memory = 64 MiB")), new_text = dup_text}}
+			pay, enc_ok := wire.encode_doc_edits(tx_buf[:], 1, edits[:])
+			if !enc_ok do return 31
+			if transport.host_push(ch, wire.Msg_Header{kind = .Doc_Edit, doc_id = doc_id, rev = 2}, pay) != .None do return 31
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Diagnostics || hdr.doc_id != doc_id || hdr.rev != 2 do return 32
+			diags, dok := wire.decode_diagnostics(rpay)
+			if !dok || len(diags.records) < 1 do return 33
+			found_dup := false
+			for d in diags.records {
+				code_s, cok := wire.str_resolve(diags.pool, d.code)
+				if !cok do return 34
+				if code_s == "duplicate_record_field" && d.start == mem_off && d.len == 4 {
+					found_dup = true
+				}
+			}
+			if !found_dup do return 35
+		}
+
+		// 4. Doc_Edit restoring valid source -> 0 diagnostics
+		{
+			wire.doc_publish_rev(ch.ctrl, doc_id, 3)
+			edits := [1]wire.Edit_Input{{start = mem_off, old_len = u32(len(dup_text)), new_text = "memory = 64 MiB"}}
+			pay, enc_ok := wire.encode_doc_edits(tx_buf[:], 2, edits[:])
+			if !enc_ok do return 40
+			if transport.host_push(ch, wire.Msg_Header{kind = .Doc_Edit, doc_id = doc_id, rev = 3}, pay) != .None do return 40
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Diagnostics || hdr.doc_id != doc_id || hdr.rev != 3 do return 41
+			diags, dok := wire.decode_diagnostics(rpay)
+			if !dok || len(diags.records) != 0 do return 42
+		}
+
+		// 5. Query_Tokens -> comments, keywords, strings, numbers, operators, variables
+		{
+			wire.query_publish(ch.ctrl, .Tokens, req_id)
+			pay, enc_ok := wire.encode_query_range(tx_buf[:], 0, 0)
+			if !enc_ok do return 50
+			if transport.host_push(ch, wire.Msg_Header{kind = .Query_Tokens, doc_id = doc_id, req_id = req_id, rev = 3}, pay) != .None do return 50
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Tokens_Result || hdr.req_id != req_id do return 51
+			toks, dok := wire.decode_tokens(rpay)
+			if !dok || len(toks.tokens) < 10 do return 52
+
+			saw_comment := false
+			saw_keyword := false
+			saw_string := false
+			saw_number := false
+			saw_func := false
+			for t in toks.tokens {
+				switch t.kind {
+				case .Comment: saw_comment = true
+				case .Keyword: saw_keyword = true
+				case .Str:     saw_string = true
+				case .Number:  saw_number = true
+				case .Func:    saw_func = true
+				case .Plain, .Type, .Variable, .Parameter, .Field, .Constant, .Directive, .Operator, .Namespace, .Enum_Member:
+				}
+			}
+			if !(saw_comment && saw_keyword && saw_string && saw_number && saw_func) do return 53
+			req_id += 1
+		}
+
+		base_def_off, base_def_ok := find_substring_offset(src_v1, "base = {")
+		base_use_off, base_use_ok := find_substring_offset(src_v1, "base.host")
+		extend_off, extend_ok := find_substring_offset(src_v1, "extend(base")
+		if !base_def_ok || !base_use_ok || !extend_ok do return 59
+
+		// 6. Query_Hover on `base` usage -> signature + doc comment + def span
+		{
+			wire.query_publish(ch.ctrl, .Hover, req_id)
+			pay, enc_ok := wire.encode_query_pos(tx_buf[:], base_use_off)
+			if !enc_ok do return 60
+			if transport.host_push(ch, wire.Msg_Header{kind = .Query_Hover, doc_id = doc_id, req_id = req_id, rev = 3}, pay) != .None do return 60
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Hover_Result || hdr.req_id != req_id do return 61
+			hov, dok := wire.decode_hover(rpay)
+			if !dok || !hov.has_hover || !hov.has_def do return 62
+			if hov.name != "base" do return 63
+			if !strings.contains(hov.signature, "Record") do return 64
+			if !strings.contains(hov.doc, "Base cache configuration.") do return 65
+			req_id += 1
+		}
+
+		// 7. Query_Definition on `base` usage -> jumps to `base = {`
+		{
+			wire.query_publish(ch.ctrl, .Definition, req_id)
+			pay, enc_ok := wire.encode_query_pos(tx_buf[:], base_use_off)
+			if !enc_ok do return 70
+			if transport.host_push(ch, wire.Msg_Header{kind = .Query_Definition, doc_id = doc_id, req_id = req_id, rev = 3}, pay) != .None do return 70
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Locations_Result || hdr.req_id != req_id do return 71
+			locs, dok := wire.decode_locations(rpay)
+			if !dok || len(locs.records) != 1 do return 72
+			loc := locs.records[0]
+			if loc.doc_id != doc_id || loc.start != base_def_off || loc.len != 4 do return 73
+			req_id += 1
+		}
+
+		// 8. Query_Symbols -> top-level bindings + record fields
+		{
+			wire.query_publish(ch.ctrl, .Symbols, req_id)
+			if transport.host_push(ch, wire.Msg_Header{kind = .Query_Symbols, doc_id = doc_id, req_id = req_id, rev = 3}, nil) != .None do return 80
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Symbols_Result || hdr.req_id != req_id do return 81
+			syms, dok := wire.decode_symbols(rpay)
+			if !dok || len(syms.records) < 4 do return 82
+			saw_base := false
+			saw_cfg := false
+			saw_host := false
+			for sym in syms.records {
+				name, nok := wire.str_resolve(syms.pool, sym.name)
+				if !nok do return 83
+				if name == "base" do saw_base = true
+				if name == "cfg" do saw_cfg = true
+				if name == "host" do saw_host = true
+			}
+			if !(saw_base && saw_cfg && saw_host) do return 84
+			req_id += 1
+		}
+
+		// 9a. Query_Completion on `ex` (at `extend`) -> includes builtin `extend`
+		{
+			wire.query_publish(ch.ctrl, .Completion, req_id)
+			pay, enc_ok := wire.encode_query_completion(tx_buf[:], extend_off + 2, 0)
+			if !enc_ok do return 90
+			if transport.host_push(ch, wire.Msg_Header{kind = .Query_Completion, doc_id = doc_id, req_id = req_id, rev = 3}, pay) != .None do return 90
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Completion_Result || hdr.req_id != req_id do return 91
+			comps, dok := wire.decode_completions(rpay)
+			if !dok || len(comps.records) == 0 do return 92
+			saw_extend := false
+			for c in comps.records {
+				lbl, lok := wire.str_resolve(comps.pool, c.label)
+				if lok && lbl == "extend" do saw_extend = true
+			}
+			if !saw_extend do return 93
+			req_id += 1
+		}
+
+		// 9b. Query_Completion on `base.` -> suggests record fields `host` and `memory`
+		{
+			wire.query_publish(ch.ctrl, .Completion, req_id)
+			pay, enc_ok := wire.encode_query_completion(tx_buf[:], base_use_off + 5, '.')
+			if !enc_ok do return 95
+			if transport.host_push(ch, wire.Msg_Header{kind = .Query_Completion, doc_id = doc_id, req_id = req_id, rev = 3}, pay) != .None do return 95
+
+			hdr, rpay, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Completion_Result || hdr.req_id != req_id do return 96
+			comps, dok := wire.decode_completions(rpay)
+			if !dok || len(comps.records) < 2 do return 97
+			saw_host := false
+			saw_mem := false
+			for c in comps.records {
+				lbl, lok := wire.str_resolve(comps.pool, c.label)
+				if lok && lbl == "host" do saw_host = true
+				if lok && lbl == "memory" do saw_mem = true
+			}
+			if !(saw_host && saw_mem) do return 98
+			req_id += 1
+		}
+
+		// 10. Shutdown -> Shutdown_Ack
+		{
+			if transport.host_push(ch, wire.Msg_Header{kind = .Shutdown, req_id = req_id}, nil) != .None do return 100
+			hdr, _, ok := recv_msg(ch, rx_buf[:])
+			if !ok || hdr.kind != .Shutdown_Ack || hdr.req_id != req_id do return 101
+		}
+
+		return 0
+	}
+}

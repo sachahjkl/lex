@@ -1,58 +1,58 @@
-// BLAKE3 content hash wrapper over `std:crypto`.
+// BLAKE3 content hash wrapper over `std:hash/blake3`.
 //
 // Keeps Lex's freestanding, zero-allocation BLAKE3 surface (`Hash`, `Hasher`,
 // `hash`, `derive_key`, `keyed_hash`, `hasher_make*`, `hasher_update`,
 // `hasher_finish`) backed directly by Formula's standard library.
 #module blake3
 
-#import "std:crypto"
+std_blake3 :: #import "std:hash/blake3"
 
-HASH_SIZE  :: crypto.BLAKE3_DIGEST_SIZE // 32 bytes.
-BLOCK_SIZE :: crypto.BLAKE3_BLOCK_SIZE  // 64 bytes.
-CHUNK_SIZE :: crypto.BLAKE3_CHUNK_SIZE  // 1024 bytes.
+HASH_SIZE  :: std_blake3.DIGEST_SIZE // 32 bytes.
+BLOCK_SIZE :: std_blake3.BLOCK_SIZE  // 64 bytes.
+CHUNK_SIZE :: std_blake3.CHUNK_SIZE  // 1024 bytes.
 
 // A 32-byte BLAKE3 digest.
-Hash :: crypto.Digest_256
+Hash :: std_blake3.Digest
 
 // Streaming BLAKE3 hasher in caller memory (no heap allocation).
-Hasher :: crypto.Blake3_Hasher
+Hasher :: std_blake3.Hasher
 
 // Computes the standard 32-byte BLAKE3 hash of input.
 hash :: proc "contextless" (input: []u8) -> Hash {
-	return crypto.blake3_hash(input)
+	return std_blake3.hash_bytes(input)
 }
 
 // Computes the domain-separated BLAKE3 hash of input under context_string.
 derive_key :: proc "contextless" (context_string: string, input: []u8) -> Hash {
-	return crypto.blake3_derive_key(context_string, input)
+	return std_blake3.derive_key(context_string, input)
 }
 
 // Computes the keyed 32-byte BLAKE3 MAC of input under key.
 keyed_hash :: proc "contextless" (key: Hash, input: []u8) -> Hash {
-	return crypto.blake3_keyed_hash(key, input)
+	return std_blake3.keyed_hash(key, input)
 }
 
 // Creates a streaming plain BLAKE3 hasher.
 hasher_make :: proc "contextless" () -> Hasher {
-	return crypto.blake3_init()
+	return std_blake3.init()
 }
 
 // Creates a streaming key-derivation BLAKE3 hasher for context_string.
 hasher_make_derive_key :: proc "contextless" (context_string: string) -> Hasher {
-	return crypto.blake3_init_derive_key(context_string)
+	return std_blake3.init_derive_key(context_string)
 }
 
 // Creates a streaming keyed BLAKE3 hasher.
 hasher_make_keyed :: proc "contextless" (key: Hash) -> Hasher {
-	return crypto.blake3_init_keyed(key)
+	return std_blake3.init_keyed(key)
 }
 
 // Appends input bytes to hasher.
 hasher_update :: proc "contextless" (hasher: ^Hasher, input: []u8) {
-	crypto.blake3_update(hasher, input)
+	std_blake3.update(hasher, input)
 }
 
 // Returns the 32-byte digest of all bytes fed so far without mutating hasher.
 hasher_finish :: proc "contextless" (hasher: ^Hasher) -> Hash {
-	return crypto.blake3_final(hasher)
+	return std_blake3.final(hasher)
 }
