@@ -233,6 +233,7 @@ site :: proc(arena: ^memory.Arena) -> bool {
 			return false
 		}
 	}
+	if !site_write_crawler_files(arena, pages[:]) do return false
 
 	// 4. Write search-index.json.
 	search_entries := collections.array_make(Site_Search_Entry, 0, alloc)
@@ -1048,6 +1049,31 @@ site_canonical_url :: proc(arena: ^memory.Arena, page_path: string) -> string {
 		return format.to_string("{}/{}", SITE_CANONICAL_BASE, page_path[:len(page_path) - len("index.html")], allocator = alloc)
 	}
 	return format.to_string("{}/{}", SITE_CANONICAL_BASE, page_path, allocator = alloc)
+}
+
+// Writes sitemap.xml, which lists the canonical address of each page, and robots.txt, which names it to crawlers.
+// The list comes from the pages that the site writes, so a page cannot be written and left out of it.
+site_write_crawler_files :: proc(arena: ^memory.Arena, pages: []Site_Page_Spec) -> bool {
+	alloc := memory.arena_allocator(arena)
+	sitemap := strings.builder_make(0, alloc)
+	_, _ = strings.builder_write_string(&sitemap, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+	for spec in pages {
+		_, _ = strings.builder_write_string(&sitemap, "<url><loc>")
+		_, _ = strings.builder_write_string(&sitemap, html_escape(arena, site_canonical_url(arena, spec.path)))
+		_, _ = strings.builder_write_string(&sitemap, "</loc></url>\n")
+	}
+	_, _ = strings.builder_write_string(&sitemap, "</urlset>\n")
+	sitemap_path := path.join(SITE_OUTPUT, "sitemap.xml", allocator = alloc)
+	if len(sitemap_path) == 0 || os.write_entire_file(sitemap_path, transmute([]u8)strings.to_string(&sitemap)) != .None {
+		write_stderr("lextool: cannot write build/site/sitemap.xml\n")
+		return false
+	}
+	robots_path := path.join(SITE_OUTPUT, "robots.txt", allocator = alloc)
+	if len(robots_path) == 0 || os.write_entire_file(robots_path, transmute([]u8)string("User-agent: *\nAllow: /\n\nSitemap: " + SITE_CANONICAL_BASE + "/sitemap.xml\n")) != .None {
+		write_stderr("lextool: cannot write build/site/robots.txt\n")
+		return false
+	}
+	return true
 }
 
 site_render_tree :: proc(arena: ^memory.Arena, from_page: string, sections: []Site_Nav_Section) -> string {

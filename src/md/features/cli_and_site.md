@@ -16,7 +16,7 @@ Provide a standalone `lex` binary for evaluating, formatting, linting, and check
 - **LPF provider (`src/cli/lpf.fm`):** serves live `.lex` diagnostics, semantic tokens, hover previews with doc comments, document symbols, completion (in-scope bindings, builtins, and record fields), and go-to-definition over `std:devenv/lpf/wire` and `std:devenv/lpf/transport`.
 - **Release automation (`tools/lextool/commands/release.fm`):** validates `ROADMAP.md` and `changelog.d/`, assembles fragments into `CHANGELOG.md` via `std:devenv/project`, bumps version constants, and removes consumed fragments.
 - **JSON projection:** maps records, lists, strings, booleans, and exact IEEE-754 safe integers (`±(2^53 - 1)`) to native JSON and tags out-of-range integers, unit integers, hashes, members, flag sets, recipes, stores, plans, lexicons, and `described` wrappers with unambiguous `$`-prefixed object keys.
-- **Site (`tools/lextool/commands/site.fm` & `site/`):** uses the real Lex tokenizer for syntax highlighting, builds a 3-column documentation layout with search and `site/SKILL.md`, writes `CNAME` (`lex.modus.systems`), and verifies every internal link, `#anchor`, `SKILL.md` URL, and evaluated code block.
+- **Site (`tools/lextool/commands/site.fm` & `site/`):** uses the real Lex tokenizer for syntax highlighting, builds a 3-column documentation layout with search and `site/SKILL.md`, writes `CNAME` (`lex.modus.systems`), `sitemap.xml` and `robots.txt` (the sitemap lists the canonical address of each page that the site writes, so a new page cannot be left out of it), and verifies every internal link, `#anchor`, `SKILL.md` URL, and evaluated code block.
 
 ## Refused forms
 
