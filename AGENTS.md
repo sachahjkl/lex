@@ -6,7 +6,7 @@ Lex is a typed, lazy expression and declaration language with one parser, one by
 
 Run every automation step from the root of the repository inside `nix develop`:
 
-- Build the project tool once: `formula --collection lex=src --out build build tools/lextool/build.fm`
+- Build the project tool once: `formula build tools/lextool/build.fm --collection lex=src --out build`
 - `./build/lextool check`: checks the format of `changelog.d/` fragments and `ROADMAP.md`.
 - `./build/lextool build [--release] [--windows]`: builds the standalone `build/lex` (or `build/lex.exe`) CLI binary.
 - `./build/lextool test`: runs all unit tests in `tests/` in both debug and `--release` modes via `formula test`.

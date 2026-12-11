@@ -11,6 +11,8 @@
 #import "std:path"
 #import "std:strings"
 
+CHANGELOG_LINK_PREFIX :: "https://github.com/sachahjkl/lex/releases/tag/v"
+
 @(private = "file")
 is_ascii_digit :: proc "contextless" (ch: u8) -> bool {
 	return ch >= '0' && ch <= '9'
@@ -78,43 +80,6 @@ bump_quoted_assignment :: proc(
 	return strings.to_string(&b), true
 }
 
-@(private = "file")
-assemble_changelog_after_unreleased :: proc(
-	arena:     ^memory.Arena,
-	existing:  string,
-	version:   string,
-	date:      string,
-	fragments: []project.Fragment_Info,
-) -> (out: string, ok: bool) {
-	alloc := memory.arena_allocator(arena)
-	marker :: "## [Unreleased]"
-	pos := strings.index_string(existing, marker)
-	if pos < 0 {
-		assembled, err := project.changelog_assemble(existing, version, date, fragments, alloc)
-		return assembled, err == .None
-	}
-	split_at := pos + len(marker)
-	head := existing[:split_at]
-	tail := existing[split_at:]
-	for len(tail) > 0 && (tail[0] == '\n' || tail[0] == '\r') {
-		tail = tail[1:]
-	}
-
-	section, err := project.changelog_assemble(tail, version, date, fragments, alloc)
-	if err != .None do return "", false
-
-	b := strings.builder_make(len(head) + len(section) + 4, alloc)
-	_, _ = strings.builder_write_string(&b, head)
-	_, _ = strings.builder_write_string(&b, "\n\n")
-	_, _ = strings.builder_write_string(&b, section)
-	res := strings.to_string(&b)
-	if len(res) == 0 || res[len(res) - 1] != '\n' {
-		_ = strings.builder_write_byte(&b, '\n')
-		res = strings.to_string(&b)
-	}
-	return res, true
-}
-
 release :: proc(arena: ^memory.Arena, version: string, date: string, dry_run: bool, root: string = ".") -> bool {
 	if !valid_semver(version) {
 		write_stderr_fmt("lextool: release: invalid version \"{}\" (expected MAJOR.MINOR.PATCH)\n", version)
@@ -166,9 +131,15 @@ release :: proc(arena: ^memory.Arena, version: string, date: string, dry_run: bo
 			write_stderr_fmt("lextool: release: cannot read {}\n", fpath)
 			return false
 		}
-		frag, line, msg, ok := project.fragment_parse(transmute(string)raw)
-		if !ok {
-			write_stderr_fmt("lextool: {}:{}: {}\n", fpath, line, msg)
+		frag, frag_issues, frag_err := project.fragment_parse(entry.name, transmute(string)raw, alloc)
+		if frag_err != .None {
+			write_stderr_fmt("lextool: release: out of memory reading {}\n", fpath)
+			return false
+		}
+		if len(frag_issues) > 0 {
+			for issue in frag_issues {
+				write_stderr_fmt("lextool: {}:{}: {}\n", fpath, issue.line, issue.message)
+			}
 			return false
 		}
 		_ = collections.append(&fragments, frag)
@@ -188,7 +159,7 @@ release :: proc(arena: ^memory.Arena, version: string, date: string, dry_run: bo
 		write_stderr_fmt("lextool: release: cannot read {}\n", changelog_path)
 		return false
 	}
-	cl_issues, cl_alloc_err := project.changelog_validate(transmute(string)cl_raw, alloc)
+	_, cl_issues, cl_alloc_err := project.changelog_validate(transmute(string)cl_raw, alloc)
 	if cl_alloc_err != .None do return false
 	if len(cl_issues) > 0 {
 		for issue in cl_issues {
@@ -197,9 +168,16 @@ release :: proc(arena: ^memory.Arena, version: string, date: string, dry_run: bo
 		return false
 	}
 
-	new_changelog, asm_ok := assemble_changelog_after_unreleased(arena, transmute(string)cl_raw, version, date, frag_slice)
-	if !asm_ok {
-		write_stderr("lextool: release: failed to assemble CHANGELOG.md\n")
+	link := format.to_string("{}{}", CHANGELOG_LINK_PREFIX, version, allocator = alloc)
+	new_changelog, asm_issues, asm_err := project.changelog_assemble(transmute(string)cl_raw, version, date, link, frag_slice, alloc)
+	if asm_err != .None {
+		write_stderr("lextool: release: out of memory assembling CHANGELOG.md\n")
+		return false
+	}
+	if len(asm_issues) > 0 {
+		for issue in asm_issues {
+			write_stderr_fmt("lextool: {}:{}: {}\n", changelog_path, issue.line, issue.message)
+		}
 		return false
 	}
 

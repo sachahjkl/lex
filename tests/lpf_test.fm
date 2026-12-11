@@ -8,8 +8,7 @@
 #import "std:devenv/lpf/wire"
 #import "std:os"
 #import "std:strings"
-
-// run: run_all() == 0
+#import "std:testing"
 
 RING_CAP :: u32(256 * 1024)
 LEX_CAPS :: wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | wire.CAP_HOVER | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SYMBOLS
@@ -264,4 +263,9 @@ run_all :: proc() -> int {
 
 		return 0
 	}
+}
+
+@(test)
+test_lpf_all :: proc(t: ^testing.T) {
+	testing.expect_value(t, run_all(), 0)
 }

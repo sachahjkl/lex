@@ -1,5 +1,5 @@
 // Project automation tool for Lex: check, build, test, docs_verify, site, package, release, and ci.
-// Build with: formula --collection lex=src --out build build tools/lextool/build.fm
+// Build with: formula build tools/lextool/build.fm --collection lex=src --out build
 // Run from the repository root: ./build/lextool <command>
 #module lextool
 
@@ -41,20 +41,18 @@ build_cli :: proc(arena: ^memory.Arena, release: bool, target_windows: bool) -> 
 	}
 	commands.write_stdout("\n")
 
-	extra := [2]string{"--out", "build"}
 	if target_windows {
-		args := [6]string{"--target", "windows", "--out", "build", "build", "build.fm"}
-		return commands.run_formula(arena, release, args[:])
+		args := [5]string{"build.fm", "--target", "windows", "--out", "build"}
+		return commands.run_formula(arena, "build", release, args[:])
 	}
-	_ = extra
-	args := [4]string{"--out", "build", "build", "build.fm"}
-	return commands.run_formula(arena, release, args[:])
+	args := [3]string{"build.fm", "--out", "build"}
+	return commands.run_formula(arena, "build", release, args[:])
 }
 
 run_tests :: proc(arena: ^memory.Arena) -> bool {
 	commands.write_stdout("lextool: running formula test tests (debug + --release)\n")
-	args := [2]string{"test", "tests"}
-	return commands.run_formula(arena, false, args[:])
+	args := [1]string{"tests"}
+	return commands.run_formula(arena, "test", false, args[:])
 }
 
 run_package_checks :: proc(arena: ^memory.Arena) -> bool {
@@ -62,8 +60,8 @@ run_package_checks :: proc(arena: ^memory.Arena) -> bool {
 		commands.write_stdout("lextool: checking ")
 		commands.write_stdout(pkg)
 		commands.write_stdout("\n")
-		args := [2]string{"code", pkg}
-		if !commands.run_formula_quiet(arena, false, args[:]) {
+		args := [1]string{pkg}
+		if !commands.run_formula_quiet(arena, "code", false, args[:]) {
 			return false
 		}
 	}

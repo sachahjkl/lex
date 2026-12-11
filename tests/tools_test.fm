@@ -7,8 +7,6 @@
 lex_parser :: #import "lex:parser"
 #import "lex:tools"
 
-// run: run_all() == 0
-
 format_expect :: proc(t: ^testing.T, input: string, expected: string) {
 	buf: [8192]u8
 	n, err := tools.lex_format(input, buf[:])
@@ -289,19 +287,19 @@ lint_truncation_and_storage_tier :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, strings.contains(msg, "'x'"))
 }
 
-run_all :: proc() -> int {
+@(test)
+test_tools_all :: proc(t: ^testing.T) {
 	slab, ok := os.memory_allocate(4 * 1024 * 1024)
-	if !ok do return -1
+	testing.expect(t, ok)
+	if !ok do return
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
 
-	t: testing.T
-	format_empty_and_refusals(&t)
-	format_canonical_spacing_and_operators(&t)
-	format_multiline_declarations_and_comments(&t)
-	format_idempotent_across_guide_snippets(&t, &arena)
-	lint_clean_inputs_report_zero_diagnostics(&t)
-	lint_detects_every_diagnostic_kind(&t)
-	lint_truncation_and_storage_tier(&t, &arena)
-	return t.failed
+	format_empty_and_refusals(t)
+	format_canonical_spacing_and_operators(t)
+	format_multiline_declarations_and_comments(t)
+	format_idempotent_across_guide_snippets(t, &arena)
+	lint_clean_inputs_report_zero_diagnostics(t)
+	lint_detects_every_diagnostic_kind(t)
+	lint_truncation_and_storage_tier(t, &arena)
 }

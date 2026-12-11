@@ -69,10 +69,11 @@ resolve_formula_binary :: proc(arena: ^memory.Arena) -> string {
 	return "formula"
 }
 
-build_formula_command :: proc(arena: ^memory.Arena, exe: string, release: bool, tail: []string) -> (command: []string, ok: bool) {
+build_formula_command :: proc(arena: ^memory.Arena, exe: string, subcommand: string, release: bool, tail: []string) -> (command: []string, ok: bool) {
 	alloc := memory.arena_allocator(arena)
 	cmd := collections.array_make(string, 0, alloc)
 	if collections.append(&cmd, exe) != .None do return nil, false
+	if collections.append(&cmd, subcommand) != .None do return nil, false
 	if release {
 		if collections.append(&cmd, "--release") != .None do return nil, false
 	}
@@ -90,12 +91,12 @@ build_formula_command :: proc(arena: ^memory.Arena, exe: string, release: bool, 
 	return collections.to_slice(&cmd), true
 }
 
-run_formula :: proc(arena: ^memory.Arena, release: bool, tail: []string) -> bool {
+run_formula :: proc(arena: ^memory.Arena, subcommand: string, release: bool, tail: []string) -> bool {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 
 	exe := resolve_formula_binary(arena)
-	command, ok := build_formula_command(arena, exe, release, tail)
+	command, ok := build_formula_command(arena, exe, subcommand, release, tail)
 	if !ok do return false
 
 	proc_handle, start_err := os.process_start(os.Process_Desc{command = command})
@@ -119,12 +120,12 @@ run_formula :: proc(arena: ^memory.Arena, release: bool, tail: []string) -> bool
 
 // Runs `formula` capturing stdout (suppressing hex dumps from `formula code`)
 // while surfacing stderr on failure.
-run_formula_quiet :: proc(arena: ^memory.Arena, release: bool, tail: []string) -> bool {
+run_formula_quiet :: proc(arena: ^memory.Arena, subcommand: string, release: bool, tail: []string) -> bool {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 
 	exe := resolve_formula_binary(arena)
-	command, ok := build_formula_command(arena, exe, release, tail)
+	command, ok := build_formula_command(arena, exe, subcommand, release, tail)
 	if !ok do return false
 
 	res, run_err := os.process_run(os.Process_Desc{command = command}, memory.arena_allocator(arena))

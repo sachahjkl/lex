@@ -1779,7 +1779,7 @@ factor_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 	text := parser.tree.text
 	character := peek(parser)
 	start := parser.position
-	node := NO_NODE
+	node: Node_Index
 	allows_postfix := false
 	switch {
 	case character == '-':
@@ -2562,7 +2562,6 @@ literal_read :: proc "contextless" (parser: ^Parser, start: int) -> Node_Index {
 				break
 			}
 		}
-		val := NO_NODE
 		if equal_accept(parser) {
 			field := node_add_raw(parser, {
 				kind     = .Literal_Field,
@@ -2576,14 +2575,14 @@ literal_read :: proc "contextless" (parser: ^Parser, start: int) -> Node_Index {
 			if hashed {
 				dup_insert(parser, literal, name, field)
 			}
-			val = pipeline_read(parser)
+			val := pipeline_read(parser)
 			if fn := node_at(parser.tree, field); fn != nil {
 				fn.a = u32(val)
 			}
 			scratch_push(parser, field)
 		} else if !is_dotted && (peek(parser) == ',' || peek(parser) == '}') {
 			// Record field shorthand (punning): `{ host, port }` -> `{ host = host, port = port }`.
-			val = node_add_raw(parser, {kind = .Name, span_off = u32(field_start), a = u32(field_start + len(name))})
+			val := node_add_raw(parser, {kind = .Name, span_off = u32(field_start), a = u32(field_start + len(name))})
 			field := node_add_raw(parser, {
 				kind     = .Literal_Field,
 				span_off = u32(field_start),

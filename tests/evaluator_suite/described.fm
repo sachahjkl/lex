@@ -87,7 +87,7 @@ described_with_drops_description :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 described_transparent_in_uses :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	src := "let\n  rec = described({ n = described(40, { about = \"Forty.\" }) }, { about = \"Container.\" }),\n  add = described((x) => x + 2, { about = \"Adds two.\" }),\nin add(rec.n)"
-	ws, res := test_described_eval(t, arena, src)
+	_, res := test_described_eval(t, arena, src)
 	testing.expect(t, res.ok)
 	testing.expect_value(t, res.value.kind, evaluator.Kind.Integer)
 	testing.expect_value(t, evaluator.value_integer(res.value), i64(42))

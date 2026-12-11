@@ -5,12 +5,15 @@
 #import "std:os"
 #import "std:testing"
 
-// run: run_all() == 0
-
 run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
 	mark := memory.arena_mark(arena)
 	fn(t, arena)
 	memory.arena_reset(arena, mark)
+}
+
+@(test)
+test_evaluator_all :: proc(t: ^testing.T) {
+	testing.expect_value(t, run_all(), 0)
 }
 
 run_all :: proc() -> int {

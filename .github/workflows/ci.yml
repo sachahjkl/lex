@@ -14,7 +14,7 @@ jobs:
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       - name: Build lextool and run ci
         run: |
-          nix develop -c formula --collection lex=src --out build build tools/lextool/build.fm
+          nix develop -c formula build tools/lextool/build.fm --collection lex=src --out build
           nix develop -c ./build/lextool ci
       - name: Run nix flake check
         run: nix flake check --no-write-lock-file

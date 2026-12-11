@@ -13,7 +13,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     formula = {
-      url = "github:sachahjkl/formula/v0.14.0";
+      url = "github:sachahjkl/formula/72d067743d455e4d264944f8d5ff28dfe98a6283";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -48,7 +48,7 @@
       nativeBuildInputs = [formulaPkg];
       buildPhase = ''
         export HOME=$TMPDIR
-        formula --release --collection lex=src --out build build build.fm
+        formula build build.fm --release --collection lex=src --out build
       '';
       installPhase = ''
         mkdir -p $out/bin
@@ -77,7 +77,7 @@
         cp -r ${./.} $TMPDIR/source
         chmod -R u+w $TMPDIR/source
         cd $TMPDIR/source
-        formula --collection lex=src --out build build tools/lextool/build.fm
+        formula build tools/lextool/build.fm --collection lex=src --out build
         ./build/lextool ci
         touch $out
       '';

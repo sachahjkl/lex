@@ -195,7 +195,6 @@ lex_format_with_options :: proc "contextless" (
 				indent += 1
 			}
 			fmt_write_indent(&writer, indent * indent_spaces)
-			at_line_start = true
 			force_newline = false
 		} else if has_emitted && !at_line_start {
 			prev_text := prev_code.kind != .End ? source[prev_code.start:prev_code.end] : ""

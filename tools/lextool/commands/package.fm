@@ -45,8 +45,8 @@ package_release :: proc(arena: ^memory.Arena) -> bool {
 
 	write_stdout_fmt("lextool: building release {}\n", staged_bin)
 
-	build_args := [4]string{"--out", STAGE_DIR, "build", "build.fm"}
-	if !run_formula(arena, true, build_args[:]) do return false
+	build_args := [3]string{"build.fm", "--out", STAGE_DIR}
+	if !run_formula(arena, "build", true, build_args[:]) do return false
 
 	bin_bytes, bin_err := os.read_entire_file(staged_bin, alloc)
 	readme_bytes, readme_err := os.read_entire_file("README.md", alloc)

@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       - name: Build lextool
-        run: nix develop -c formula --collection lex=src --out build build tools/lextool/build.fm
+        run: nix develop -c formula build tools/lextool/build.fm --collection lex=src --out build
       - name: Run full CI checks and tests
         run: nix develop -c ./build/lextool ci
       - name: Package Linux x64 release
@@ -42,7 +42,7 @@ jobs:
           & "$formulaDir\formula.exe" --version
       - name: Build lextool on Windows x64
         shell: pwsh
-        run: formula --target windows --collection lex=src --out build build tools/lextool/build.fm
+        run: formula build tools/lextool/build.fm --target windows --collection lex=src --out build
       - name: Run tests on Windows x64
         shell: pwsh
         run: .\build\lextool.exe test

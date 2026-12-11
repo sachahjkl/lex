@@ -1,5 +1,4 @@
-// Native Lex LPF v1.0 language provider (`lex lpf --lpf-fd <fd> --lpf-size <bytes>`
-// or `lex --lpf-fd <fd> --lpf-size <bytes>`).
+// Native Lex LPF v1.0 language provider (`lex lpf --descriptor <fd> --size <bytes>`).
 // Uses `std:devenv/lpf/wire` and `std:devenv/lpf/transport` for shared-memory framing,
 // Dekker doorbells, and document mirroring, wrapping Lex's real lexer, parser, and
 // static linter for live diagnostics, semantic tokens, hover, symbols, completion,
@@ -1120,18 +1119,18 @@ cmd_lpf :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) -
 	i := 0
 	for i < len(args) {
 		arg := args[i]
-		if arg == "--lpf-fd" && i + 1 < len(args) {
+		if arg == "--descriptor" && i + 1 < len(args) {
 			v, ok := lpf_parse_u64(args[i + 1])
 			if !ok {
-				write_err_fmt("{}: invalid --lpf-fd value \"{}\"\n", style_error(arena, err_style, "lex lpf"), args[i + 1])
+				write_err_fmt("{}: invalid --descriptor value \"{}\"\n", style_error(arena, err_style, "lex lpf"), args[i + 1])
 				return EXIT_USAGE
 			}
 			fd = i32(v)
 			i += 2
-		} else if arg == "--lpf-size" && i + 1 < len(args) {
+		} else if arg == "--size" && i + 1 < len(args) {
 			v, ok := lpf_parse_u64(args[i + 1])
 			if !ok {
-				write_err_fmt("{}: invalid --lpf-size value \"{}\"\n", style_error(arena, err_style, "lex lpf"), args[i + 1])
+				write_err_fmt("{}: invalid --size value \"{}\"\n", style_error(arena, err_style, "lex lpf"), args[i + 1])
 				return EXIT_USAGE
 			}
 			shm_size = v
@@ -1142,7 +1141,7 @@ cmd_lpf :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) -
 		}
 	}
 	if fd < 0 || shm_size < u64(wire.CONTROL_HEADER_SIZE) {
-		write_err_fmt("{}: requires --lpf-fd <fd> --lpf-size <bytes>\n", style_error(arena, err_style, "lex lpf"))
+		write_err_fmt("{}: requires --descriptor <fd> --size <bytes>\n", style_error(arena, err_style, "lex lpf"))
 		return EXIT_USAGE
 	}
 	return run_lpf_server(arena, fd, shm_size)

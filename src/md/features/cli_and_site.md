@@ -12,7 +12,7 @@ Provide a standalone `lex` binary for evaluating, formatting, linting, and check
 
 ## Chosen form
 
-- **CLI (`src/cli`):** exposes `lex eval <file> [field_path] [--json]`, `lex eval -e <expr> [--json]`, `lex fmt [--check] <file>...`, `lex lint <file>...`, `lex check <file>...`, `lex repl`, `lex search <file> [query] [--json]`, `lex lpf --lpf-fd <fd> --lpf-size <bytes>`, `lex version`, and `lex --help`.
+- **CLI (`src/cli`):** exposes `lex eval <file> [field_path] [--json]`, `lex eval -e <expr> [--json]`, `lex fmt [--check] <file>...`, `lex lint <file>...`, `lex check <file>...`, `lex repl`, `lex search <file> [query] [--json]`, `lex lpf --descriptor <fd> --size <bytes>`, `lex version`, and `lex --help`.
 - **LPF provider (`src/cli/lpf.fm`):** serves live `.lex` diagnostics, semantic tokens, hover previews with doc comments, document symbols, completion (in-scope bindings, builtins, and record fields), and go-to-definition over `std:devenv/lpf/wire` and `std:devenv/lpf/transport`.
 - **Release automation (`tools/lextool/commands/release.fm`):** validates `ROADMAP.md` and `changelog.d/`, assembles fragments into `CHANGELOG.md` via `std:devenv/project`, bumps version constants, and removes consumed fragments.
 - **JSON projection:** maps records, lists, strings, booleans, and exact IEEE-754 safe integers (`±(2^53 - 1)`) to native JSON and tags out-of-range integers, unit integers, hashes, members, flag sets, recipes, stores, plans, lexicons, and `described` wrappers with unambiguous `$`-prefixed object keys.

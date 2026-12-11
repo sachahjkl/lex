@@ -31,7 +31,7 @@ lex version
 Project automation (`nix develop`):
 
 ```bash
-formula --collection lex=src --out build build tools/lextool/build.fm
+formula build tools/lextool/build.fm --collection lex=src --out build
 ./build/lextool check
 ./build/lextool build --release
 ./build/lextool test

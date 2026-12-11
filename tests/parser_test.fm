@@ -6,7 +6,10 @@
 #import "lex:parser"
 #import "parser_suite"
 
-// run: run_all() == 0
+@(test)
+test_parser_all :: proc(t: ^testing.T) {
+	testing.expect_value(t, run_all(), 0)
+}
 
 run_all :: proc() -> int {
 	slab, ok := os.memory_allocate(8 * 1024 * 1024)

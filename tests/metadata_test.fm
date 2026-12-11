@@ -5,8 +5,6 @@
 #import "std:testing"
 #import "lex:metadata"
 
-// run: run_all() == 0
-
 spdx_tables_are_strictly_sorted :: proc(t: ^testing.T) {
 	for index in 1 ..< len(metadata.SPDX_LICENSES) {
 		testing.expect(t, metadata.SPDX_LICENSES[index - 1] < metadata.SPDX_LICENSES[index])
@@ -146,15 +144,14 @@ keyword_and_vulnerability_validation_rules :: proc(t: ^testing.T) {
 	testing.expect_value(t, metadata.vulnerability_id_validate("not-an-id"), metadata.Metadata_Refusal.Vulnerability_Id_Invalid)
 }
 
-run_all :: proc() -> int {
+@(test)
+test_metadata_all :: proc(t: ^testing.T) {
 	backing: [4096]u8
 	arena := memory.arena_make(backing[:])
-	t: testing.T
-	spdx_tables_are_strictly_sorted(&t)
-	about_validation_rules(&t, &arena)
-	spdx_expression_rules(&t)
-	path_and_png_validation_rules(&t)
-	address_validation_rules(&t)
-	keyword_and_vulnerability_validation_rules(&t)
-	return t.failed
+	spdx_tables_are_strictly_sorted(t)
+	about_validation_rules(t, &arena)
+	spdx_expression_rules(t)
+	path_and_png_validation_rules(t)
+	address_validation_rules(t)
+	keyword_and_vulnerability_validation_rules(t)
 }
