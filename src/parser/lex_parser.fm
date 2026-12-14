@@ -317,7 +317,7 @@ OPERATOR_TEXTS := [Operator]string {
 }
 
 @(rodata)
-WORDS_OF_LEX := [?]string{"_", "let", "in", "with", "if", "then", "else", "true", "false", "match"}
+WORDS_OF_LEX := string.["_", "let", "in", "with", "if", "then", "else", "true", "false", "match"]
 
 name_valid :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 || word_of_lex(name) {
