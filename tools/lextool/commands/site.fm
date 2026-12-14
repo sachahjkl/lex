@@ -1149,12 +1149,7 @@ site_render_outline_headings :: proc(arena: ^memory.Arena, headings: []Page_Head
 }
 
 site_is_hex_sha :: proc "contextless" (sha: string) -> bool {
-	if len(sha) < 12 do return false
-	for ch in transmute([]u8)sha {
-		is_hex := (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
-		if !is_hex do return false
-	}
-	return true
+	return len(sha) >= 12 && strings.trim_left(sha, "0123456789abcdefABCDEF") == ""
 }
 
 site_lookup_packed_ref :: proc(arena: ^memory.Arena, packed_path: string, ref_name: string) -> string {
