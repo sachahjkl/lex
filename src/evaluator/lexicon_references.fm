@@ -33,7 +33,7 @@ KEYS_REFUSAL_DETAIL :: "keys: a declaration writes its publisher key in the file
 // An input with one of these names gives the name two meanings in one
 // file: the names of the evaluation, and inputs, the record of the inputs.
 @(rodata)
-RESERVED_INPUT_NAMES := string .[
+RESERVED_INPUT_NAMES := string.[
 	"lexicon", "plan", "declaration", "github", "git", "archive", "github_release",
 	"here", "import", "module", "recipe", "linux_build", "store", "map", "inputs",
 	"subtree", "entries", "field", "module_build", "described",
@@ -55,27 +55,27 @@ Step_State :: enum u8 {
 // One declaration of the evaluation.
 Declaration_Entry :: struct {
 	// false for the root, whose files are in the folder of the loader.
-	in_tree:             bool,
-	has_tree:            bool,
-	tree:                blake3.Hash,
-	loaded:              Step_State,
+	in_tree:  bool,
+	has_tree: bool,
+	tree:     blake3.Hash,
+	loaded:   Step_State,
 	// The chunk of the text of the lexicon: only that text reads the names
 	// of its inputs; a file that it imports reads its tree, not its names.
-	text_chunk:          u16,
+	text_chunk: u16,
 	// The value of the text of the declaration: a Lexicon_Value for a lexicon.
-	lexicon:             Value,
-	inputs_checked:      bool,
-	outputs:             Value,
-	outputs_state:       Step_State,
-	pins:                Value,
-	pins_state:          Step_State,
+	lexicon:        Value,
+	inputs_checked: bool,
+	outputs:        Value,
+	outputs_state:  Step_State,
+	pins:       Value,
+	pins_state: Step_State,
 	inputs_record:       Value,
 	inputs_record_state: Step_State,
 	inputs_record_chunk: u16,
 	// The overrides of the inputs of this reference, in ws.overrides, in
 	// order: a parent adds its own after those that it was given.
-	override_first:      int,
-	override_count:      int,
+	override_first: int,
+	override_count: int,
 }
 
 // One input override of a declaration reference: the value of the input
@@ -101,10 +101,12 @@ decl_hash_text :: proc "contextless" (ws: ^Declaration_Workspace, hash: blake3.H
 	hex := HEX
 	buffer: [7 + 2 * blake3.HASH_SIZE]u8
 	copy(buffer[:7], "blake3:")
+
 	for value, index in hash {
-		buffer[7 + 2 * index] = hex[value >> 4]
+		buffer[7 + 2 * index]     = hex[value >> 4]
 		buffer[7 + 2 * index + 1] = hex[value & 0x0F]
 	}
+
 	text, ok := text_arena_alloc(&ws.evaluation, string(buffer[:]))
 	if !ok {
 		return "blake3"
@@ -137,7 +139,7 @@ decl_declaration_add :: proc "contextless" (ws: ^Declaration_Workspace, entry: D
 	}
 	index = ws.declaration_count
 	ws.declarations[index] = entry
-	ws.declaration_count += 1
+	ws.declaration_count  += 1
 	return index, true
 }
 
@@ -149,20 +151,20 @@ decl_record_field_place :: proc "contextless" (ws: ^Declaration_Workspace, recor
 	if record.kind != .Record_Literal || int(record.data) >= eval.record_count {
 		return {}
 	}
-	literal := eval.records[int(record.data)]
+	literal       := eval.records[int(record.data)]
 	sym, interned := lex_parser.intern_lookup(&eval.interner, name)
 	if !interned || int(literal.chunk_id) >= eval.chunk_count {
 		return {}
 	}
 	// The description of a record literal is numbered in its chunk.
-	chunk := &eval.chunks[literal.chunk_id]
+	chunk      := &eval.chunks[literal.chunk_id]
 	desc_index := int(chunk.rec_desc_start) + int(literal.desc_id)
 	if desc_index >= eval.rec_desc_count {
 		return {}
 	}
 	field, found := shape_lookup_sym(eval, literal.shape_id, sym)
-	desc := eval.rec_descs[desc_index]
-	tree := chunk.tree
+	desc         := eval.rec_descs[desc_index]
+	tree         := chunk.tree
 	if !found || desc.shape_id != literal.shape_id || tree == nil {
 		return {}
 	}
@@ -192,7 +194,7 @@ decl_lazy_field :: proc "contextless" (ws: ^Declaration_Workspace, record: Value
 // decl_shape_names gives the field names of a lazy record with no force.
 @(private)
 decl_shape_names :: proc "contextless" (ws: ^Declaration_Workspace, record: Value) -> []lex_parser.Sym_Id {
-	eval := &ws.evaluation
+	eval         := &ws.evaluation
 	shape_id, ok := lazy_record_base_shape(eval, record)
 	if !ok {
 		return nil
@@ -222,6 +224,7 @@ decl_inputs_literal :: proc "contextless" (ws: ^Declaration_Workspace, declarati
 	if !ws.declarations[declaration].inputs_checked {
 		for sym in decl_shape_names(ws, record) {
 			name := lex_parser.sym_text(&ws.evaluation.interner, sym)
+
 			for reserved in RESERVED_INPUT_NAMES {
 				if name == reserved {
 					decl_host_fail(ws, .Input_Name_Reserved, name, decl_record_field_place(ws, record, name))
@@ -229,6 +232,7 @@ decl_inputs_literal :: proc "contextless" (ws: ^Declaration_Workspace, declarati
 				}
 			}
 		}
+
 		ws.declarations[declaration].inputs_checked = true
 	}
 	return record, true, true
@@ -243,11 +247,13 @@ decl_has_input :: proc "contextless" (ws: ^Declaration_Workspace, declaration: i
 	if !has_inputs {
 		return false, true
 	}
+
 	for sym in decl_shape_names(ws, record) {
 		if lex_parser.sym_text(&ws.evaluation.interner, sym) == name {
 			return true, true
 		}
 	}
+
 	return false, true
 }
 
@@ -258,12 +264,14 @@ decl_lexicon_check :: proc "contextless" (ws: ^Declaration_Workspace, lexicon: V
 	if lexicon.kind != .Lexicon_Value {
 		return true
 	}
-	for index in 0 ..< ws.declaration_count {
+
+	for index in 0..<ws.declaration_count {
 		if ws.declarations[index].lexicon == lexicon {
 			decl_inputs_literal(ws, index) or_return
 			break
 		}
 	}
+
 	outputs, has_outputs := decl_lazy_field(ws, lexicon, "outputs") or_return
 	if has_outputs {
 		decl_outputs_names_check(ws, outputs) or_return
@@ -275,6 +283,7 @@ decl_lexicon_check :: proc "contextless" (ws: ^Declaration_Workspace, lexicon: V
 decl_outputs_names_check :: proc "contextless" (ws: ^Declaration_Workspace, outputs: Value) -> bool {
 	for sym in decl_shape_names(ws, outputs) {
 		name := lex_parser.sym_text(&ws.evaluation.interner, sym)
+
 		for reserved in RESERVED_OUTPUT_NAMES {
 			if name == reserved {
 				decl_host_fail(ws, .Output_Name_Reserved, name, decl_record_field_place(ws, outputs, name))
@@ -282,6 +291,7 @@ decl_outputs_names_check :: proc "contextless" (ws: ^Declaration_Workspace, outp
 			}
 		}
 	}
+
 	return true
 }
 
@@ -299,13 +309,13 @@ decl_pins :: proc "contextless" (ws: ^Declaration_Workspace, declaration: int) -
 	case .Not_Started:
 	}
 	ws.declarations[declaration].pins_state = .Running
-	entry := ws.declarations[declaration]
+	entry         := ws.declarations[declaration]
 	value, lookup := decl_file_load(ws, entry.in_tree, entry.tree, PINS_FILE_NAME, NO_DECLARATION)
 	switch lookup {
 	case .Found:
 	case .File_Absent:
 		ws.declarations[declaration].pins_state = .Done
-		ws.declarations[declaration].pins = {}
+		ws.declarations[declaration].pins       = {}
 		return {}, true
 	case .Tree_Absent:
 		decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, ws.tree_absent), {})
@@ -318,15 +328,17 @@ decl_pins :: proc "contextless" (ws: ^Declaration_Workspace, declaration: int) -
 		decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, {})
 		return {}, false
 	}
+
 	for sym in decl_shape_names(ws, value) {
-		name := lex_parser.sym_text(&ws.evaluation.interner, sym)
+		name     := lex_parser.sym_text(&ws.evaluation.interner, sym)
 		declared := decl_has_input(ws, declaration, name) or_return
 		if !declared {
 			decl_host_fail(ws, .Pin_Not_Declared, name, {})
 			return {}, false
 		}
 	}
-	ws.declarations[declaration].pins = value
+
+	ws.declarations[declaration].pins       = value
 	ws.declarations[declaration].pins_state = .Done
 	return value, true
 }
@@ -343,13 +355,15 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 		return {}, false
 	}
 	slot := -1
-	for index in 0 ..< ws.input_value_count {
+
+	for index in 0..<ws.input_value_count {
 		item := &ws.input_values[index]
 		if int(item.declaration) == declaration && item.name == sym {
 			slot = index
 			break
 		}
 	}
+
 	if slot >= 0 {
 		switch ws.input_values[slot].state {
 		case .Done:
@@ -374,6 +388,7 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 	// An override of the reference replaces the source of its text; the
 	// outermost, the last of the list, decides.
 	entry := ws.declarations[declaration]
+
 	for index := entry.override_count - 1; index >= 0; index -= 1 {
 		override := ws.overrides[entry.override_first + index]
 		if override.name != sym {
@@ -399,14 +414,14 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 	if decl_reference_of_value(ws, source) >= 0 {
 		value = source
 	} else if decl_is_input_source(ws, source) {
-		pins := decl_pins(ws, declaration) or_return
+		pins        := decl_pins(ws, declaration) or_return
 		pin, pinned := decl_lazy_field(ws, pins, name) or_return
 		if !pinned {
 			decl_host_fail(ws, .Input_Not_Pinned, name, place)
 			return {}, false
 		}
 		tree_value, has_tree := decl_lazy_field(ws, pin, "tree") or_return
-		tree, is_hash := hash_of(eval, tree_value)
+		tree, is_hash        := hash_of(eval, tree_value)
 		if !has_tree || tree_value.kind != .Hash || !is_hash {
 			decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
 			return {}, false
@@ -437,7 +452,7 @@ decl_inputs_record :: proc "contextless" (ws: ^Declaration_Workspace, declaratio
 	}
 	ws.declarations[declaration].inputs_record_state = .Running
 	literal, has_inputs := decl_inputs_literal(ws, declaration) or_return
-	eval := &ws.evaluation
+	eval  := &ws.evaluation
 	start := eval.text_used
 	text_put :: proc "contextless" (eval: ^Evaluation, text: string) -> bool {
 		if len(text) > len(eval.text_arena) - eval.text_used {
@@ -451,7 +466,7 @@ decl_inputs_record :: proc "contextless" (ws: ^Declaration_Workspace, declaratio
 	if has_inputs {
 		for sym in decl_shape_names(ws, literal) {
 			name := lex_parser.sym_text(&eval.interner, sym)
-			fits = fits && text_put(eval, " ") && text_put(eval, name) && text_put(eval, " = " + INPUT_VALUE_COMMAND + "(\"") && text_put(eval, name) && text_put(eval, "\"),")
+			fits  = fits && text_put(eval, " ") && text_put(eval, name) && text_put(eval, " = " + INPUT_VALUE_COMMAND + "(\"") && text_put(eval, name) && text_put(eval, "\"),")
 		}
 	}
 	fits = fits && text_put(eval, " }")
@@ -463,7 +478,7 @@ decl_inputs_record :: proc "contextless" (ws: ^Declaration_Workspace, declaratio
 	source := string(eval.text_arena[start:eval.text_used])
 	ws.declarations[declaration].inputs_record_chunk = u16(eval.chunk_count)
 	record = decl_load_source_into_chunk(ws, source, declaration) or_return
-	ws.declarations[declaration].inputs_record = record
+	ws.declarations[declaration].inputs_record       = record
 	ws.declarations[declaration].inputs_record_state = .Done
 	return record, true
 }
@@ -485,7 +500,7 @@ decl_input_value_allowed :: proc "contextless" (ws: ^Declaration_Workspace, chun
 // source does not hold stops with Tree_Absent at place.
 @(private)
 decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.Hash, place: lex_parser.Place) -> (value: Value, ok: bool) {
-	for index in 0 ..< ws.declaration_count {
+	for index in 0..<ws.declaration_count {
 		entry := &ws.declarations[index]
 		if !entry.in_tree || entry.tree != tree || entry.override_count != 0 {
 			continue
@@ -496,7 +511,8 @@ decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.H
 		}
 		return decl_outputs(ws, index)
 	}
-	index := decl_declaration_add(ws, {in_tree = true, has_tree = true, tree = tree, loaded = .Running, text_chunk = u16(ws.evaluation.chunk_count)}) or_return
+
+	index        := decl_declaration_add(ws, {in_tree = true, has_tree = true, tree = tree, loaded = .Running, text_chunk = u16(ws.evaluation.chunk_count)}) or_return
 	root, lookup := decl_file_load(ws, true, tree, LEXICON_FILE_NAME, index)
 	switch lookup {
 	case .Found:
@@ -511,7 +527,7 @@ decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.H
 		return {}, false
 	}
 	ws.declarations[index].lexicon = root
-	ws.declarations[index].loaded = .Done
+	ws.declarations[index].loaded  = .Done
 	return decl_outputs(ws, index)
 }
 
@@ -542,7 +558,7 @@ decl_outputs :: proc "contextless" (ws: ^Declaration_Workspace, declaration: int
 		return {}, false
 	}
 	decl_outputs_names_check(ws, outputs) or_return
-	ws.declarations[declaration].outputs = outputs
+	ws.declarations[declaration].outputs       = outputs
 	ws.declarations[declaration].outputs_state = .Done
 	return outputs, true
 }
@@ -553,12 +569,14 @@ decl_reference_of_value :: proc "contextless" (ws: ^Declaration_Workspace, value
 	if !is_lazy_record(value.kind) {
 		return NO_DECLARATION
 	}
-	for index in 0 ..< ws.declaration_count {
+
+	for index in 0..<ws.declaration_count {
 		entry := &ws.declarations[index]
 		if entry.in_tree && entry.outputs_state == .Done && entry.outputs.kind == value.kind && entry.outputs.data == value.data {
 			return index
 		}
 	}
+
 	return NO_DECLARATION
 }
 
@@ -567,11 +585,13 @@ decl_is_input_source :: proc "contextless" (ws: ^Declaration_Workspace, value: V
 	if value.kind != .Record_Literal {
 		return false
 	}
-	for index in 0 ..< ws.input_source_count {
+
+	for index in 0..<ws.input_source_count {
 		if u64(ws.input_sources[index]) == value.data {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -580,7 +600,7 @@ decl_is_input_source :: proc "contextless" (ws: ^Declaration_Workspace, value: V
 // its outputs.
 @(private)
 decl_missing_field :: proc "contextless" (data: rawptr, base_in: Value, field: string) -> (value: Value, handled: bool, ok: bool) {
-	ws := (^Declaration_Workspace)(data)
+	ws   := (^Declaration_Workspace)(data)
 	base := unwrap_described(&ws.evaluation, base_in)
 	if base.kind == .Recipe_Ref {
 		value, ok = decl_entry_make(ws, int(base.data), field)
@@ -618,7 +638,7 @@ Source_Function :: struct {
 }
 
 @(rodata, private)
-SOURCE_FUNCTIONS := Source_Function .[
+SOURCE_FUNCTIONS := Source_Function.[
 	{name = "github", parameters = {"repository", "branch", "tag", "commit", "newest_tag", "provenance"}, required = 1, references = true},
 	{name = "git", parameters = {"address", "branch", "tag", "commit", "newest_tag", "provenance"}, required = 1, references = true},
 	{name = "archive", parameters = {"address", "provenance"}, required = 2},
@@ -632,6 +652,7 @@ decl_source_function :: proc "contextless" (name: string) -> (function: Source_F
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -640,7 +661,7 @@ decl_source_function :: proc "contextless" (name: string) -> (function: Source_F
 // reaches no network: the pin of the input gives its tree.
 @(private)
 decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: Source_Function, arguments: []Host_Value) -> (value: Host_Value, ok: bool) {
-	eval := &ws.evaluation
+	eval  := &ws.evaluation
 	chunk := eval.host_chunk
 	given_references: [2]string
 	reference_count := 0
@@ -657,7 +678,7 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 		if !thunk_ok {
 			return false
 		}
-		pairs[count^] = key_value
+		pairs[count^]     = key_value
 		pairs[count^ + 1] = {kind = .None, data = u64(thunk)}
 		count^ += 2
 		return true
@@ -673,6 +694,7 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 		decl_host_fail(ws, .Type_Error, function.name, {})
 		return {}, false
 	}
+
 	for parameter, index in function.parameters {
 		argument: Host_Value
 		if index < len(arguments) {
@@ -694,7 +716,7 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 			}
 			continue
 		}
-		wanted: Kind = parameter == "provenance" ? .Member : .Text
+		wanted: Kind = parameter == "provenance" ? .Member: .Text
 		if argument.kind != wanted {
 			decl_host_fail(ws, .Type_Error, parameter, {})
 			return {}, false
@@ -716,6 +738,7 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 		item := host_to_value(eval, argument) or_return
 		add_pair(ws, &pairs, &pair_count, parameter, item, chunk) or_return
 	}
+
 	if reference_count > 1 {
 		// The detail names the two references, so the reader sees which to drop.
 		detail, detail_ok := concat_into_arena(ws, given_references[0], " and ", given_references[1])
@@ -740,8 +763,9 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 
 @(private)
 concat_into_arena :: proc "contextless" (ws: ^Declaration_Workspace, parts: ..string) -> (text: string, ok: bool) {
-	eval := &ws.evaluation
+	eval  := &ws.evaluation
 	start := eval.text_used
+
 	for part in parts {
 		if len(part) > len(eval.text_arena) - eval.text_used {
 			eval.text_used = start
@@ -750,6 +774,7 @@ concat_into_arena :: proc "contextless" (ws: ^Declaration_Workspace, parts: ..st
 		copy(eval.text_arena[eval.text_used:], part)
 		eval.text_used += len(part)
 	}
+
 	return string(eval.text_arena[start:eval.text_used]), true
 }
 
@@ -759,7 +784,7 @@ concat_into_arena :: proc "contextless" (ws: ^Declaration_Workspace, parts: ..st
 // query cache checks.
 @(private)
 decl_file_load :: proc "contextless" (ws: ^Declaration_Workspace, in_tree: bool, tree: blake3.Hash, path: string, declaration: int) -> (value: Value, lookup: declaration_eval.Tree_File_Lookup) {
-	for index in 0 ..< ws.import_count {
+	for index in 0..<ws.import_count {
 		entry := &ws.imports[index]
 		if entry.in_tree == in_tree && (!in_tree || entry.tree == tree) && entry.path == path {
 			if entry.loading {
@@ -769,6 +794,7 @@ decl_file_load :: proc "contextless" (ws: ^Declaration_Workspace, in_tree: bool,
 			return entry.root_value, .Found
 		}
 	}
+
 	source: string
 	if in_tree {
 		found: Tree_Path_Entry
@@ -793,14 +819,14 @@ decl_file_load :: proc "contextless" (ws: ^Declaration_Workspace, in_tree: bool,
 		return {}, .Found
 	}
 	slot := ws.import_count
-	ws.import_count += 1
-	ws.imports[slot] = {in_tree = in_tree, tree = tree, path = path, source = source, loading = true}
-	loaded, loaded_ok := decl_load_source_into_chunk(ws, source, declaration)
+	ws.import_count         += 1
+	ws.imports[slot]         = {in_tree = in_tree, tree = tree, path = path, source = source, loading = true}
+	loaded, loaded_ok       := decl_load_source_into_chunk(ws, source, declaration)
 	ws.imports[slot].loading = false
 	if !loaded_ok {
 		return {}, .Found
 	}
-	ws.imports[slot].loaded = true
+	ws.imports[slot].loaded     = true
 	ws.imports[slot].root_value = loaded
 	if loaded.kind == .Record_Literal {
 		record := int(loaded.data)
@@ -818,19 +844,20 @@ decl_file_load :: proc "contextless" (ws: ^Declaration_Workspace, in_tree: bool,
 // declaration value. Another with on x replaces fields of its outputs.
 @(private)
 decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (value: Value, handled: bool, ok: bool) {
-	ws := (^Declaration_Workspace)(data)
+	ws   := (^Declaration_Workspace)(data)
 	eval := &ws.evaluation
 	if right.kind != .Record_Literal || int(right.data) >= eval.record_count {
 		return {}, false, true
 	}
 	record := eval.records[int(right.data)]
-	shape := &eval.shapes[record.shape_id]
-	count := int(shape.field_count)
-	syms := eval.shape_fields[int(shape.fields_off):int(shape.fields_off) + count]
+	shape  := &eval.shapes[record.shape_id]
+	count  := int(shape.field_count)
+	syms   := eval.shape_fields[int(shape.fields_off):int(shape.fields_off) + count]
 	thunks := eval.record_thunk_refs[int(record.refs_off):int(record.refs_off) + count]
 	INPUTS_PREFIX :: "inputs."
-	touches_inputs := false
+	touches_inputs   := false
 	first_input_path := ""
+
 	for sym in syms {
 		path := lex_parser.sym_text(&eval.interner, sym)
 		if path == "inputs" || (len(path) > len(INPUTS_PREFIX) && path[:len(INPUTS_PREFIX)] == INPUTS_PREFIX) {
@@ -840,6 +867,7 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 			touches_inputs = true
 		}
 	}
+
 	if !touches_inputs {
 		return {}, false, true
 	}
@@ -852,7 +880,7 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 		}
 		return {}, false, true
 	}
-	place := decl_record_field_place(ws, right, lex_parser.sym_text(&eval.interner, syms[0]))
+	place      := decl_record_field_place(ws, right, lex_parser.sym_text(&eval.interner, syms[0]))
 	base_entry := ws.declarations[base]
 	if ws.override_count + base_entry.override_count + count > len(ws.overrides) {
 		ws.exhausted = .Nodes
@@ -860,12 +888,15 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 		return {}, true, false
 	}
 	first := ws.override_count
-	for index in 0 ..< base_entry.override_count {
+
+	for index in 0..<base_entry.override_count {
 		ws.overrides[first + index] = ws.overrides[base_entry.override_first + index]
 	}
+
 	added := base_entry.override_count
+
 	for sym, index in syms {
-		path := lex_parser.sym_text(&eval.interner, sym)
+		path        := lex_parser.sym_text(&eval.interner, sym)
 		field_place := decl_record_field_place(ws, right, path)
 		if path == "inputs" || !(len(path) > len(INPUTS_PREFIX) && path[:len(INPUTS_PREFIX)] == INPUTS_PREFIX) {
 			// The shallow with { inputs = { … } } removes the other inputs,
@@ -895,26 +926,30 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 		ws.overrides[first + added] = {name = name_sym, value = thunks[index], place = field_place}
 		added += 1
 	}
+
 	// One identity is one value: the same tree with the same overrides.
-	for index in 0 ..< ws.declaration_count {
+	for index in 0..<ws.declaration_count {
 		entry := &ws.declarations[index]
 		if !entry.in_tree || entry.tree != base_entry.tree || entry.override_count != added {
 			continue
 		}
 		same := true
-		for item in 0 ..< added {
+
+		for item in 0..<added {
 			a, b := ws.overrides[entry.override_first + item], ws.overrides[first + item]
 			if a.name != b.name || a.value != b.value {
 				same = false
 				break
 			}
 		}
+
 		if same {
 			value, ok = decl_outputs(ws, index)
 			return value, true, ok
 		}
 	}
-	ws.override_count = first + added
+
+	ws.override_count     = first + added
 	declaration, decl_ok := decl_declaration_add(ws, {in_tree = true, has_tree = true, tree = base_entry.tree, loaded = .Running, text_chunk = u16(eval.chunk_count), override_first = first, override_count = added})
 	if !decl_ok {
 		return {}, true, false
@@ -936,7 +971,7 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 		return {}, true, false
 	}
 	ws.declarations[declaration].lexicon = root
-	ws.declarations[declaration].loaded = .Done
+	ws.declarations[declaration].loaded  = .Done
 	value, ok = decl_outputs(ws, declaration)
 	return value, true, ok
 }
@@ -947,9 +982,10 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 decl_reference_serialize :: proc "contextless" (ws: ^Declaration_Workspace, writer: ^declaration_eval.Output_Writer, declaration: int, depth: int) -> declaration_eval.Failure_Kind {
 	entry := ws.declarations[declaration]
 	declaration_eval.output_write_declaration_ref_head(writer, entry.tree, u32(entry.override_count))
-	for index in 0 ..< entry.override_count {
+
+	for index in 0..<entry.override_count {
 		override := ws.overrides[entry.override_first + index]
-		name := lex_parser.sym_text(&ws.evaluation.interner, override.name)
+		name     := lex_parser.sym_text(&ws.evaluation.interner, override.name)
 		path, path_ok := concat_into_arena(ws, "inputs.", name)
 		if !path_ok {
 			ws.exhausted = .Text
@@ -964,5 +1000,6 @@ decl_reference_serialize :: proc "contextless" (ws: ^Declaration_Workspace, writ
 			return err
 		}
 	}
+
 	return .None
 }

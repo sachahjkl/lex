@@ -4,21 +4,21 @@
 #import "lex:schema"
 
 Comparison :: enum u8 {
-	Equal            = 0,
-	Not_Equal        = 1,
-	Less             = 2,
-	Less_Or_Equal    = 3,
-	Greater          = 4,
+	Equal     = 0,
+	Not_Equal = 1,
+	Less      = 2,
+	Less_Or_Equal = 3,
+	Greater       = 4,
 	Greater_Or_Equal = 5,
 }
 
 @(rodata)
 COMPARISON_TEXTS := [Comparison]string {
-	.Equal            = "=",
-	.Not_Equal        = "!=",
-	.Less             = "<",
-	.Less_Or_Equal    = "<=",
-	.Greater          = ">",
+	.Equal = "=",
+	.Not_Equal = "!=",
+	.Less = "<",
+	.Less_Or_Equal = "<=",
+	.Greater = ">",
 	.Greater_Or_Equal = ">=",
 }
 
@@ -30,21 +30,21 @@ Condition :: struct {
 }
 
 Condition_Refusal :: enum u8 {
-	None                  = 0,
-	No_Field              = 1,
-	No_Operator           = 2,
-	Lone_Bang             = 3,
-	Double_Equal          = 4,
-	No_Value              = 5,
-	Unknown_Field         = 6,
-	Not_Comparable        = 7,
-	No_Order              = 8,
-	Member_Is_A_Name      = 9,
-	Unknown_Member        = 10,
-	Wrong_Kind            = 11,
+	None         = 0,
+	No_Field     = 1,
+	No_Operator  = 2,
+	Lone_Bang    = 3,
+	Double_Equal = 4,
+	No_Value     = 5,
+	Unknown_Field    = 6,
+	Not_Comparable   = 7,
+	No_Order         = 8,
+	Member_Is_A_Name = 9,
+	Unknown_Member   = 10,
+	Wrong_Kind       = 11,
 	Negative_For_Unsigned = 12,
-	Out_Of_Field          = 13,
-	Too_Many              = 14,
+	Out_Of_Field = 13,
+	Too_Many     = 14,
 }
 
 Condition_Head :: struct {
@@ -57,7 +57,7 @@ comparison_at :: proc "contextless" (text: string, place: int) -> (comparison: C
 	if place < 0 || place >= len(text) {
 		return .Equal, place, .No_Operator
 	}
-	second := place + 1 < len(text) ? text[place + 1] : 0
+	second := place + 1 < len(text) ?text[place + 1]: 0
 	switch text[place] {
 	case '=':
 		if second == '=' {
@@ -97,7 +97,7 @@ condition_head_read :: proc "contextless" (text: string, place: int) -> (head: C
 		return {}, .No_Field
 	}
 	head.field = text[field.start:field.end]
-	operator := token_next(text, field.end)
+	operator  := token_next(text, field.end)
 	if operator.kind != .Operator {
 		return head, .No_Operator
 	}
@@ -120,7 +120,7 @@ condition_value_check :: proc "contextless" (item: schema.Field, kind: schema.Ty
 	}
 	switch type {
 	case .Text:
-		return kind == .Text ? .None : .Wrong_Kind
+		return kind == .Text ? .None: .Wrong_Kind
 	case .Integer:
 		if kind != .Integer {
 			return .Wrong_Kind
@@ -128,15 +128,15 @@ condition_value_check :: proc "contextless" (item: schema.Field, kind: schema.Ty
 		if item.unsigned && value < 0 {
 			return .Negative_For_Unsigned
 		}
-		return schema.field_integer_fits(item, value) ? .None : .Out_Of_Field
+		return schema.field_integer_fits(item, value) ? .None: .Out_Of_Field
 	case .Handle:
 		if kind != .Integer {
 			return .Wrong_Kind
 		}
-		return value >= 0 && value <= i64(max(u32)) ? .None : .Out_Of_Field
+		return value >= 0 && value <= i64(max(u32)) ? .None: .Out_Of_Field
 	case .Bytes:
 		if fk, fk_ok := schema.field_kind(item); fk_ok && fk == .Text_View {
-			return kind == .Text ? .None : .Wrong_Kind
+			return kind == .Text ? .None: .Wrong_Kind
 		}
 	case .None, .Record, .Table, .Enum, .Enum_Set:
 	}

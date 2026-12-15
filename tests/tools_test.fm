@@ -26,6 +26,7 @@ has_lint_kind :: proc(diags: []tools.Lint_Diagnostic, kind: tools.Lint_Kind) -> 
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -98,15 +99,15 @@ format_canonical_spacing_and_operators :: proc(t: ^testing.T) {
 }
 
 format_multiline_declarations_and_comments :: proc(t: ^testing.T) {
-	input := "// Header comment   \nlexicon{\nsource=here(),// current tree   \n\n\ninputs={\nmodus=catalog,\n},\noutputs={\ndefault=recipe(catalog.odin_builder,{target=\"tools\",src=here()}),\n},\n}"
+	input    := "// Header comment   \nlexicon{\nsource=here(),// current tree   \n\n\ninputs={\nmodus=catalog,\n},\noutputs={\ndefault=recipe(catalog.odin_builder,{target=\"tools\",src=here()}),\n},\n}"
 	expected := "// Header comment\nlexicon {\n  source = here(), // current tree\n\n  inputs = {\n    modus = catalog,\n  },\n  outputs = {\n    default = recipe(catalog.odin_builder, { target = \"tools\", src = here() }),\n  },\n}\n"
 	format_expect(t, input, expected)
 
-	match_in := "match cfg{\ncfg_all@{mode=.Verify,net={port=p},...} if p>1024=>p,\n_=>8080,\n}"
+	match_in  := "match cfg{\ncfg_all@{mode=.Verify,net={port=p},...} if p>1024=>p,\n_=>8080,\n}"
 	match_out := "match cfg {\n  cfg_all @ { mode = .Verify, net = { port = p }, ... } if p > 1024 => p,\n  _ => 8080,\n}\n"
 	format_expect(t, match_in, match_out)
 
-	let_in := "let\na=1,\nb=2\nin\na\n|>add(b)\n|>double"
+	let_in  := "let\na=1,\nb=2\nin\na\n|>add(b)\n|>double"
 	let_out := "let\n  a = 1,\n  b = 2\nin\na\n  |> add(b)\n  |> double\n"
 	format_expect(t, let_in, let_out)
 
@@ -115,7 +116,7 @@ format_multiline_declarations_and_comments :: proc(t: ^testing.T) {
 }
 
 format_idempotent_across_guide_snippets :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	builtin_snippets := [7]string{
+	builtin_snippets := [7]string {
 		"1 MiB + 512 KiB",
 		"let x = 1, y = x + 2 in y * 3",
 		"let name = \"world\" in \"hello ${name}\"",
@@ -125,11 +126,12 @@ format_idempotent_across_guide_snippets :: proc(t: ^testing.T, arena: ^memory.Ar
 		"let f = (a, b) => a + b in f(19, 23)",
 	}
 	blocks_checked := 0
+
 	for src in builtin_snippets {
-		mark := memory.arena_mark(arena)
-		sz := max(len(src) * 4 + 256, 4096)
-		out1, _ := memory.arena_allocate_bytes(arena, sz, 8)
-		out2, _ := memory.arena_allocate_bytes(arena, sz, 8)
+		mark     := memory.arena_mark(arena)
+		sz       := max(len(src) * 4 + 256, 4096)
+		out1, _  := memory.arena_allocate_bytes(arena, sz, 8)
+		out2, _  := memory.arena_allocate_bytes(arena, sz, 8)
 		n1, err1 := tools.lex_format(src, out1)
 		testing.expect_value(t, err1, tools.Format_Error.None)
 		if err1 == .None {
@@ -140,11 +142,12 @@ format_idempotent_across_guide_snippets :: proc(t: ^testing.T, arena: ^memory.Ar
 		}
 		memory.arena_reset(arena, mark)
 	}
+
 	testing.expect(t, blocks_checked > 0)
 }
 
 lint_clean_inputs_report_zero_diagnostics :: proc(t: ^testing.T) {
-	clean_cases := [13]string{
+	clean_cases := [13]string {
 		"1 + 2 * 3",
 		"let x = 1, y = x + 2 in y * 3",
 		"let f = (x) => x * 2 in f(21)",
@@ -161,6 +164,7 @@ lint_clean_inputs_report_zero_diagnostics :: proc(t: ^testing.T) {
 	}
 
 	diags: [32]tools.Lint_Diagnostic
+
 	for src in clean_cases {
 		count, truncated := tools.lex_lint(src, diags[:])
 		testing.expect_value(t, truncated, false)
@@ -254,25 +258,27 @@ lint_truncation_and_storage_tier :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, count, 1)
 	testing.expect_value(t, truncated, true)
 
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, "[\n")
-	for i in 0 ..< 600 {
+
+	for i in 0..<600 {
 		if i > 0 {
 			_, _ = strings.builder_write_string(&b, ", ")
 		}
 		_, _ = strings.builder_write_string(&b, "1")
 	}
-	_, _ = strings.builder_write_string(&b, "\n]")
+
+	_, _     = strings.builder_write_string(&b, "\n]")
 	big_src := strings.to_string(&b)
 
-	node_cap := 2048
-	nodes, _ := memory.arena_allocate_slice(arena, lex_parser.Ast_Node, node_cap)
-	extra, _ := memory.arena_allocate_slice(arena, lex_parser.Node_Index, node_cap)
+	node_cap   := 2048
+	nodes, _   := memory.arena_allocate_slice(arena, lex_parser.Ast_Node, node_cap)
+	extra, _   := memory.arena_allocate_slice(arena, lex_parser.Node_Index, node_cap)
 	scratch, _ := memory.arena_allocate_slice(arena, lex_parser.Node_Index, node_cap)
-	ints, _ := memory.arena_allocate_slice(arena, i64, 64)
+	ints, _    := memory.arena_allocate_slice(arena, i64, 64)
 
-	storage := lex_parser.Tree_Storage{
-		nodes            = nodes,
+	storage := lex_parser.Tree_Storage {
+		nodes = nodes,
 		extra_children   = extra,
 		scratch_children = scratch,
 		int_consts       = ints,

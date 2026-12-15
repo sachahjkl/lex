@@ -7,9 +7,9 @@
 
 std_blake3 :: #import "std:hash/blake3"
 
-HASH_SIZE  :: std_blake3.DIGEST_SIZE // 32 bytes.
-BLOCK_SIZE :: std_blake3.BLOCK_SIZE  // 64 bytes.
-CHUNK_SIZE :: std_blake3.CHUNK_SIZE  // 1024 bytes.
+HASH_SIZE :: std_blake3.DIGEST_SIZE // 32 bytes.
+BLOCK_SIZE :: std_blake3.BLOCK_SIZE // 64 bytes.
+CHUNK_SIZE :: std_blake3.CHUNK_SIZE // 1024 bytes.
 
 // A 32-byte BLAKE3 digest.
 Hash :: std_blake3.Digest

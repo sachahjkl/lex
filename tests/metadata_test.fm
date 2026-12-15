@@ -6,10 +6,11 @@
 #import "lex:metadata"
 
 spdx_tables_are_strictly_sorted :: proc(t: ^testing.T) {
-	for index in 1 ..< len(metadata.SPDX_LICENSES) {
+	for index in 1..<len(metadata.SPDX_LICENSES) {
 		testing.expect(t, metadata.SPDX_LICENSES[index - 1] < metadata.SPDX_LICENSES[index])
 	}
-	for index in 1 ..< len(metadata.SPDX_EXCEPTIONS) {
+
+	for index in 1..<len(metadata.SPDX_EXCEPTIONS) {
 		testing.expect(t, metadata.SPDX_EXCEPTIONS[index - 1] < metadata.SPDX_EXCEPTIONS[index])
 	}
 }
@@ -22,17 +23,17 @@ about_validation_rules :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, metadata.about_validate("Counts words. Second sentence."), metadata.Metadata_Refusal.Second_Sentence)
 
 	// 160 bytes accepted; 161 bytes refused.
-	alloc := memory.arena_allocator(arena)
+	alloc   := memory.arena_allocator(arena)
 	exact_b := strings.builder_make(0, alloc)
-	_, _ = strings.builder_write_repeated(&exact_b, 'a', 159)
-	_ = strings.builder_write_byte(&exact_b, '.')
-	exact := strings.to_string(&exact_b)
+	_, _     = strings.builder_write_repeated(&exact_b, 'a', 159)
+	_        = strings.builder_write_byte(&exact_b, '.')
+	exact   := strings.to_string(&exact_b)
 	testing.expect_value(t, len(exact), metadata.ABOUT_BYTES_MOST)
 	testing.expect_value(t, metadata.about_validate(exact), metadata.Metadata_Refusal.None)
 
-	long_b := strings.builder_make(0, alloc)
-	_, _ = strings.builder_write_repeated(&long_b, 'a', 160)
-	_ = strings.builder_write_byte(&long_b, '.')
+	long_b   := strings.builder_make(0, alloc)
+	_, _      = strings.builder_write_repeated(&long_b, 'a', 160)
+	_         = strings.builder_write_byte(&long_b, '.')
 	too_long := strings.to_string(&long_b)
 	testing.expect_value(t, len(too_long), metadata.ABOUT_BYTES_MOST + 1)
 	testing.expect_value(t, metadata.about_validate(too_long), metadata.Metadata_Refusal.About_Too_Long)
@@ -49,7 +50,7 @@ capture_ref :: proc "contextless" (data: rawptr, ref_name: string) -> bool {
 	c := (^Capture)(data)
 	if c.count^ < len(c.seen) {
 		c.seen[c.count^] = ref_name
-		c.count^ += 1
+		c.count^        += 1
 	}
 	return true
 }
@@ -77,8 +78,8 @@ spdx_expression_rules :: proc(t: ^testing.T) {
 	testing.expect_value(t, metadata.spdx_validate("LicenseRef-bad..name"), metadata.Metadata_Refusal.License_Malformed)
 
 	seen: [4]string
-	count := 0
-	cap := Capture{seen = &seen, count = &count}
+	count   := 0
+	cap     := Capture {seen = &seen, count = &count}
 	refusal := metadata.spdx_validate_with_refs("MIT OR LicenseRef-custom-1 AND LicenseRef-two", &cap, capture_ref)
 	testing.expect_value(t, refusal, metadata.Metadata_Refusal.None)
 	testing.expect_value(t, count, 2)
@@ -96,7 +97,7 @@ path_and_png_validation_rules :: proc(t: ^testing.T) {
 	testing.expect_value(t, metadata.relative_path_validate("branding/mark.png", ".png"), metadata.Metadata_Refusal.None)
 	testing.expect_value(t, metadata.relative_path_validate("branding/mark.svg", ".png"), metadata.Metadata_Refusal.Path_Not_Png)
 
-	square_png := [24]u8{
+	square_png := [24]u8 {
 		0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n',
 		0, 0, 0, 13, 'I', 'H', 'D', 'R',
 		0, 0, 0, 64, 0, 0, 0, 64,
@@ -104,7 +105,7 @@ path_and_png_validation_rules :: proc(t: ^testing.T) {
 	ok_png, ok_sq := metadata.png_is_square(square_png[:])
 	testing.expect(t, ok_png && ok_sq)
 
-	rect_png := [24]u8{
+	rect_png := [24]u8 {
 		0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n',
 		0, 0, 0, 13, 'I', 'H', 'D', 'R',
 		0, 0, 0, 64, 0, 0, 0, 32,

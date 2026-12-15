@@ -20,23 +20,25 @@ Repl_Session :: struct {
 }
 
 repl_session_init :: proc(session: ^Repl_Session, alloc: Allocator) {
-	session.alloc = alloc
+	session.alloc    = alloc
 	session.bindings = collections.array_make(Repl_Binding, 0, alloc)
 }
 
 repl_session_destroy :: proc(session: ^Repl_Session) {
 	for b in collections.to_slice(&session.bindings) {
-		if len(b.name) > 0 do memory.free(transmute([]u8)b.name, session.alloc)
-		if len(b.expr) > 0 do memory.free(transmute([]u8)b.expr, session.alloc)
+		if len(b.name) > 0 do memory.free(transmute([]u8) b.name, session.alloc)
+		if len(b.expr) > 0 do memory.free(transmute([]u8) b.expr, session.alloc)
 	}
+
 	collections.destroy(&session.bindings)
 }
 
 repl_session_reset :: proc(session: ^Repl_Session) {
 	for b in collections.to_slice(&session.bindings) {
-		if len(b.name) > 0 do memory.free(transmute([]u8)b.name, session.alloc)
-		if len(b.expr) > 0 do memory.free(transmute([]u8)b.expr, session.alloc)
+		if len(b.name) > 0 do memory.free(transmute([]u8) b.name, session.alloc)
+		if len(b.expr) > 0 do memory.free(transmute([]u8) b.expr, session.alloc)
 	}
+
 	collections.clear(&session.bindings)
 }
 
@@ -45,8 +47,8 @@ repl_clone_string :: proc(text: string, alloc: Allocator) -> (out: string, ok: b
 	if len(text) == 0 do return "", true
 	buf, err := memory.make_slice(u8, len(text), alloc)
 	if err != .None do return "", false
-	_ = memory.bytes_copy(buf, transmute([]u8)text)
-	return transmute(string)buf, true
+	_ = memory.bytes_copy(buf, transmute([]u8) text)
+	return transmute(string) buf, true
 }
 
 @(private = "file")
@@ -78,14 +80,16 @@ repl_parse_binding :: proc "contextless" (line: string) -> (name: string, expr: 
 	has_let := false
 	if strings.has_prefix(s, "let") && len(s) > 3 && (s[3] == ' ' || s[3] == '\t') {
 		has_let = true
-		s = strings.trim_space(s[3:])
+		s       = strings.trim_space(s[3:])
 	}
 
 	if len(s) == 0 || !repl_is_ident_start(s[0]) do return "", "", false
 	i := 1
+
 	for i < len(s) && repl_is_ident_cont(s[i]) {
 		i += 1
 	}
+
 	cand_name := s[:i]
 	if repl_is_keyword(cand_name) do return "", "", false
 
@@ -100,6 +104,7 @@ repl_parse_binding :: proc "contextless" (line: string) -> (name: string, expr: 
 	// If the user wrote `let x = 1 in x + 2`, treat the whole line as a normal expression.
 	if has_let {
 		pos := 0
+
 		for pos < len(rhs) {
 			tok := console_language.token_next(rhs, pos, true)
 			if tok.kind == .None || tok.end <= pos do break
@@ -116,6 +121,7 @@ repl_parse_binding :: proc "contextless" (line: string) -> (name: string, expr: 
 @(private = "file")
 repl_wrap_expr :: proc(arena: ^memory.Arena, session: ^Repl_Session, extra_name: string, extra_expr: string, body: string) -> string {
 	b := strings.builder_make(len(body) + 128, memory.arena_allocator(arena))
+
 	for item in collections.to_slice(&session.bindings) {
 		_, _ = strings.builder_write_string(&b, "let ")
 		_, _ = strings.builder_write_string(&b, item.name)
@@ -123,6 +129,7 @@ repl_wrap_expr :: proc(arena: ^memory.Arena, session: ^Repl_Session, extra_name:
 		_, _ = strings.builder_write_string(&b, item.expr)
 		_, _ = strings.builder_write_string(&b, ") in ")
 	}
+
 	if len(extra_name) > 0 {
 		_, _ = strings.builder_write_string(&b, "let ")
 		_, _ = strings.builder_write_string(&b, extra_name)
@@ -163,12 +170,14 @@ repl_eval_line :: proc(arena: ^memory.Arena, session: ^Repl_Session, raw_line: s
 			return .Output, "(no bindings)"
 		}
 		b := strings.builder_make(128, memory.arena_allocator(arena))
+
 		for item, idx in items {
 			if idx > 0 do _ = strings.builder_write_byte(&b, '\n')
 			_, _ = strings.builder_write_string(&b, item.name)
 			_, _ = strings.builder_write_string(&b, " = ")
 			_, _ = strings.builder_write_string(&b, item.expr)
 		}
+
 		return .Output, strings.to_string(&b)
 	}
 	if strings.has_prefix(line, ":") {
@@ -176,7 +185,7 @@ repl_eval_line :: proc(arena: ^memory.Arena, session: ^Repl_Session, raw_line: s
 	}
 
 	if name, expr, is_binding := repl_parse_binding(line); is_binding {
-		wrapped := repl_wrap_expr(arena, session, name, expr, name)
+		wrapped      := repl_wrap_expr(arena, session, name, expr, name)
 		val, problem := driver.eval_source_to_text(arena, "<repl>", wrapped, ".", .Lex, "")
 		if len(problem) != 0 {
 			return .Error, problem
@@ -184,19 +193,19 @@ repl_eval_line :: proc(arena: ^memory.Arena, session: ^Repl_Session, raw_line: s
 		cname, ok1 := repl_clone_string(name, session.alloc)
 		cexpr, ok2 := repl_clone_string(expr, session.alloc)
 		if !ok1 || !ok2 {
-			if len(cname) > 0 do memory.free(transmute([]u8)cname, session.alloc)
-			if len(cexpr) > 0 do memory.free(transmute([]u8)cexpr, session.alloc)
+			if len(cname) > 0 do memory.free(transmute([]u8) cname, session.alloc)
+			if len(cexpr) > 0 do memory.free(transmute([]u8) cexpr, session.alloc)
 			return .Error, "out of memory storing repl binding"
 		}
-		if collections.append(&session.bindings, Repl_Binding{name = cname, expr = cexpr}) != .None {
-			memory.free(transmute([]u8)cname, session.alloc)
-			memory.free(transmute([]u8)cexpr, session.alloc)
+		if collections.append(&session.bindings, Repl_Binding { name = cname, expr = cexpr }) != .None {
+			memory.free(transmute([]u8) cname, session.alloc)
+			memory.free(transmute([]u8) cexpr, session.alloc)
 			return .Error, "out of memory storing repl binding"
 		}
 		return .Output, format.to_string("{} = {}", name, val, allocator = memory.arena_allocator(arena))
 	}
 
-	wrapped := repl_wrap_expr(arena, session, "", "", line)
+	wrapped      := repl_wrap_expr(arena, session, "", "", line)
 	val, problem := driver.eval_source_to_text(arena, "<repl>", wrapped, ".", .Lex, "")
 	if len(problem) != 0 {
 		return .Error, problem
@@ -223,13 +232,14 @@ cmd_repl :: proc(arena: ^memory.Arena, args: []string, out_style: Output_Style, 
 	defer collections.destroy(&line_buf)
 
 	read_buf: [1024]u8
+
 	for {
 		if interactive && len(collections.to_slice(&line_buf)) == 0 {
 			write_out(style_accent(arena, out_style, "lex> "))
 		}
 		n, err := os.read(os.stdin, read_buf[:])
 		if n > 0 {
-			for idx in 0 ..< n {
+			for idx in 0..<n {
 				ch := read_buf[idx]
 				if ch == '\n' {
 					raw := collections.to_slice(&line_buf)
@@ -237,7 +247,7 @@ cmd_repl :: proc(arena: ^memory.Arena, args: []string, out_style: Output_Style, 
 						raw = raw[:len(raw) - 1]
 					}
 					mark := memory.arena_mark(arena)
-					step_kind, text := repl_eval_line(arena, &session, transmute(string)raw)
+					step_kind, text := repl_eval_line(arena, &session, transmute(string) raw)
 					switch step_kind {
 					case .Empty:
 					case .Output:
@@ -266,7 +276,7 @@ cmd_repl :: proc(arena: ^memory.Arena, args: []string, out_style: Output_Style, 
 					raw = raw[:len(raw) - 1]
 				}
 				mark := memory.arena_mark(arena)
-				step_kind, text := repl_eval_line(arena, &session, transmute(string)raw)
+				step_kind, text := repl_eval_line(arena, &session, transmute(string) raw)
 				switch step_kind {
 				case .Empty, .Quit:
 				case .Output:
@@ -284,5 +294,6 @@ cmd_repl :: proc(arena: ^memory.Arena, args: []string, out_style: Output_Style, 
 			return EXIT_FAILURE
 		}
 	}
+
 	return EXIT_OK
 }

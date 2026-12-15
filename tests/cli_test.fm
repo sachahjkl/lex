@@ -21,7 +21,7 @@ eval_lex_and_json_projection :: proc(t: ^testing.T, arena: ^memory.Arena) {
 }
 
 eval_field_path_stays_lazy :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	src := "{ ok = 42, boom = 1 / 0 }"
+	src      := "{ ok = 42, boom = 1 / 0 }"
 	out, err := driver.eval_source_to_text(arena, "lazy.lex", src, ".", .Lex, "ok")
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, out, "42")
@@ -38,7 +38,7 @@ eval_json_large_integer_tagging :: proc(t: ^testing.T, arena: ^memory.Arena) {
 }
 
 format_is_idempotent :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	src := "let x=1+2 in {a=x,b=64MiB}"
+	src        := "let x=1+2 in {a=x,b=64MiB}"
 	once, err1 := driver.format_source_string(arena, src)
 	testing.expect_value(t, err1, .None)
 	twice, err2 := driver.format_source_string(arena, once)
@@ -100,28 +100,28 @@ repl_piped_stdin_e2e :: proc(t: ^testing.T, arena: ^memory.Arena) {
 		if pipe_err != .None do return
 
 		script := "x = 10\ny = x + 32\ny\n:quit\n"
-		_, _ = os.write_string(w_fd, script)
-		_ = os.close(w_fd)
+		_, _    = os.write_string(w_fd, script)
+		_       = os.close(w_fd)
 		defer _ = os.close(r_fd)
 
-		cmd := [2]string{bin, "repl"}
+		cmd := [2]string {bin, "repl"}
 		res, run_err := os.process_run(
-			os.Process_Desc{command = cmd[:], stdin = r_fd},
+			os.Process_Desc {command = cmd[:], stdin = r_fd},
 			memory.arena_allocator(arena),
 		)
 		testing.expect_value(t, run_err, os.Error.None)
 		testing.expect_value(t, res.exit_code, 0)
-		testing.expect_value(t, transmute(string)res.stdout_bytes, "x = 10\ny = 42\n42\n")
+		testing.expect_value(t, transmute(string) res.stdout_bytes, "x = 10\ny = 42\n42\n")
 	}
 }
 
 search_ranking_and_filtering :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	src := "{ " +
-		"parser = described(1, { about = \"Fast parser for Lex sources.\", subjects = .tools, keywords = [\"syntax\", \"ast\"] }), " +
-		"parser_cli = described(2, { about = \"Command line frontend.\", subjects = .tools, keywords = [\"cli\"] }), " +
-		"compiler = described(3, { about = \"Bytecode compiler.\", subjects = .languages, keywords = [\"parser\", \"vm\"] }), " +
-		"formatter = described(4, { about = \"Canonical formatter using the parser tree.\", subjects = .tools, keywords = [\"style\"] }) " +
-		"}"
+	"parser = described(1, { about = \"Fast parser for Lex sources.\", subjects = .tools, keywords = [\"syntax\", \"ast\"] }), " +
+	"parser_cli = described(2, { about = \"Command line frontend.\", subjects = .tools, keywords = [\"cli\"] }), " +
+	"compiler = described(3, { about = \"Bytecode compiler.\", subjects = .languages, keywords = [\"parser\", \"vm\"] }), " +
+	"formatter = described(4, { about = \"Canonical formatter using the parser tree.\", subjects = .tools, keywords = [\"style\"] }) " +
+	"}"
 
 	// Relevance: exact name (`parser`) > prefix (`parser_cli`) > keyword (`compiler`) > about (`formatter`).
 	hits, err := cli.search_lex_source(arena, "lexicon.lex", src, ".", "parser")

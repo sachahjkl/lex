@@ -22,7 +22,7 @@ run_all :: proc() -> int {
 	tree, tree_ok := memory.arena_allocate(&arena, parser.Syntax_Tree)
 	if !tree_ok do return -3
 
-	ctx := parser_suite.Parser_Ctx{
+	ctx := parser_suite.Parser_Ctx {
 		arena = &arena,
 		buf   = buf,
 		tree  = tree,

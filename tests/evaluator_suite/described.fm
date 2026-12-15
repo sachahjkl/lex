@@ -9,7 +9,7 @@ plans_recipes :: #import "lex:output"
 
 @(private = "file")
 test_described_eval :: proc(t: ^testing.T, arena: ^memory.Arena, source: string, field_path: string = "") -> (ws: ^evaluator.Declaration_Workspace, res: evaluator.Declaration_Result) {
-	pools := evaluator.declaration_pools_of_scale(0)
+	pools         := evaluator.declaration_pools_of_scale(0)
 	backing, ok_b := memory.arena_allocate_bytes(arena, evaluator.declaration_workspace_bytes(pools), 64)
 	testing.expect(t, ok_b)
 	ws_ptr, ok_w := memory.arena_allocate(arena, evaluator.Declaration_Workspace)
@@ -22,8 +22,8 @@ test_described_eval :: proc(t: ^testing.T, arena: ^memory.Arena, source: string,
 
 described_recipe_hash_is_unchanged :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	builder_hex :: "blake3:0101010101010101010101010101010101010101010101010101010101010101"
-	src_a := "described(recipe(module(" + builder_hex + "), { flag = described(1, { about = \"First.\" }) }), { about = \"Builds A.\" })"
-	src_b := "described(recipe(module(" + builder_hex + "), { flag = described(1, { about = \"Changed.\" }) }), { about = \"Builds B differently.\" })"
+	src_a     := "described(recipe(module(" + builder_hex + "), { flag = described(1, { about = \"First.\" }) }), { about = \"Builds A.\" })"
+	src_b     := "described(recipe(module(" + builder_hex + "), { flag = described(1, { about = \"Changed.\" }) }), { about = \"Builds B differently.\" })"
 	src_plain := "recipe(module(" + builder_hex + "), { flag = 1 })"
 
 	ws_a, res_a := test_described_eval(t, arena, src_a)
@@ -57,7 +57,7 @@ described_recipe_hash_is_unchanged :: proc(t: ^testing.T, arena: ^memory.Arena) 
 }
 
 described_nested_replaces_whole :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	src := "described(described(42, { about = \"Old.\", license = \"MIT\" }), { about = \"New.\" })"
+	src     := "described(described(42, { about = \"Old.\", license = \"MIT\" }), { about = \"New.\" })"
 	ws, res := test_described_eval(t, arena, src)
 	testing.expect(t, res.ok)
 	inner, desc, ok := evaluator.described_parts(&ws.evaluation, res.value)
@@ -75,7 +75,7 @@ described_nested_replaces_whole :: proc(t: ^testing.T, arena: ^memory.Arena) {
 }
 
 described_with_drops_description :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	src := "described({ x = 1, y = 2 }, { about = \"A pair.\" }) with { x = 9 }"
+	src     := "described({ x = 1, y = 2 }, { about = \"A pair.\" }) with { x = 9 }"
 	ws, res := test_described_eval(t, arena, src)
 	testing.expect(t, res.ok)
 	testing.expect(t, res.value.kind != .Described)
@@ -86,7 +86,7 @@ described_with_drops_description :: proc(t: ^testing.T, arena: ^memory.Arena) {
 }
 
 described_transparent_in_uses :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	src := "let\n  rec = described({ n = described(40, { about = \"Forty.\" }) }, { about = \"Container.\" }),\n  add = described((x) => x + 2, { about = \"Adds two.\" }),\nin add(rec.n)"
+	src    := "let\n  rec = described({ n = described(40, { about = \"Forty.\" }) }, { about = \"Container.\" }),\n  add = described((x) => x + 2, { about = \"Adds two.\" }),\nin add(rec.n)"
 	_, res := test_described_eval(t, arena, src)
 	testing.expect(t, res.ok)
 	testing.expect_value(t, res.value.kind, evaluator.Kind.Integer)

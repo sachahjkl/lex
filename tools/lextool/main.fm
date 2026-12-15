@@ -10,7 +10,7 @@
 
 USAGE :: "usage: lextool check | build [--release] [--windows] | test | docs_verify | site | package | release <version> <date> [--dry-run] [--root <dir>] | ci\n"
 
-ALL_PACKAGES :: [15]string{
+ALL_PACKAGES :: [15]string {
 	"src/blake3",
 	"src/text",
 	"src/hash_table",
@@ -42,16 +42,16 @@ build_cli :: proc(arena: ^memory.Arena, release: bool, target_windows: bool) -> 
 	commands.write_stdout("\n")
 
 	if target_windows {
-		args := [5]string{"build.fm", "--target", "windows", "--out", "build"}
+		args := [5]string {"build.fm", "--target", "windows", "--out", "build"}
 		return commands.run_formula(arena, "build", release, args[:])
 	}
-	args := [3]string{"build.fm", "--out", "build"}
+	args := [3]string {"build.fm", "--out", "build"}
 	return commands.run_formula(arena, "build", release, args[:])
 }
 
 run_tests :: proc(arena: ^memory.Arena) -> bool {
 	commands.write_stdout("lextool: running formula test tests (debug + --release)\n")
-	args := [1]string{"tests"}
+	args := [1]string {"tests"}
 	return commands.run_formula(arena, "test", false, args[:])
 }
 
@@ -60,11 +60,12 @@ run_package_checks :: proc(arena: ^memory.Arena) -> bool {
 		commands.write_stdout("lextool: checking ")
 		commands.write_stdout(pkg)
 		commands.write_stdout("\n")
-		args := [1]string{pkg}
+		args := [1]string {pkg}
 		if !commands.run_formula_quiet(arena, "code", false, args[:]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -96,7 +97,7 @@ main :: proc() -> int {
 	}
 
 	cmd := args[1]
-	ok := false
+	ok  := false
 	switch cmd {
 	case "check":
 		if len(args) != 2 {
@@ -105,8 +106,9 @@ main :: proc() -> int {
 		}
 		ok = commands.check(&arena)
 	case "build":
-		release := false
+		release        := false
 		target_windows := false
+
 		for i := 2; i < len(args); i += 1 {
 			if args[i] == "--release" {
 				release = true
@@ -117,6 +119,7 @@ main :: proc() -> int {
 				return 2
 			}
 		}
+
 		ok = build_cli(&arena, release, target_windows)
 	case "test":
 		if len(args) != 2 {
@@ -148,20 +151,22 @@ main :: proc() -> int {
 			return 2
 		}
 		version := args[2]
-		date := args[3]
+		date    := args[3]
 		dry_run := false
-		root := "."
+		root    := "."
+
 		for i := 4; i < len(args); i += 1 {
 			if args[i] == "--dry-run" {
 				dry_run = true
 			} else if args[i] == "--root" && i + 1 < len(args) {
 				root = args[i + 1]
-				i += 1
+				i   += 1
 			} else {
 				commands.write_stderr(USAGE)
 				return 2
 			}
 		}
+
 		ok = commands.release(&arena, version, date, dry_run, root)
 	case "ci":
 		if len(args) != 2 {

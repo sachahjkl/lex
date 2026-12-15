@@ -14,18 +14,18 @@ ENUM_MEMBER_CAPACITY :: 64
 ENUM_MEMBER_NAME_CAPACITY :: 31
 ENUM_SET_MEMBER_VALUE_MOST :: 63
 
-SCHEMA_MAGIC :: [8]u8{'L', 'E', 'X', 'S', 'C', 'H', 'M', 0}
+SCHEMA_MAGIC :: [8]u8 {'L', 'E', 'X', 'S', 'C', 'H', 'M', 0}
 SCHEMA_VERSION :: u32(1)
 
 Module_Category :: enum u8 {
-	None           = 0,
-	Application    = 1,
-	System_Tool    = 2,
+	None        = 0,
+	Application = 1,
+	System_Tool = 2,
 	Developer_Tool = 3,
 	Service        = 4,
 	Library        = 5,
 	Demonstration  = 6,
-	Test           = 7,
+	Test = 7,
 }
 
 Subject :: enum u8 {
@@ -156,14 +156,14 @@ Record :: struct {
 #assert(size_of(Record) == 24)
 
 Field :: struct {
-	name_offset:   u32,
-	name_count:    u32,
-	offset:        u32,
-	type:          u8,
-	unsigned:      bool,
-	integer_unit:  units.Integer_Unit,
-	detail:        u32,
-	kind:          u8,
+	name_offset:  u32,
+	name_count:   u32,
+	offset:       u32,
+	type:         u8,
+	unsigned:     bool,
+	integer_unit: units.Integer_Unit,
+	detail:       u32,
+	kind:         u8,
 	contract_enum: u8,
 	reserved:      [2]u8,
 }
@@ -188,9 +188,9 @@ Member :: struct {
 #assert(size_of(Member) == 16)
 
 Enum_Problem :: enum u8 {
-	None             = 0,
-	No_Enum          = 1,
-	Bad_Size         = 2,
+	None     = 0,
+	No_Enum  = 1,
+	Bad_Size = 2,
 	Bad_Member_Count = 3,
 	Bad_Member_Name  = 4,
 	Bad_Member_Value = 5,
@@ -254,7 +254,7 @@ field_size :: proc "contextless" (item: Field) -> u32 {
 	case .Handle:
 		return 4
 	case .Text, .Bytes:
-		return item.detail <= RECORD_SIZE_LIMIT ? item.detail : 0
+		return item.detail <= RECORD_SIZE_LIMIT ?item.detail: 0
 	case .None, .Record, .Table, .Enum, .Enum_Set:
 	}
 	return 0
@@ -270,11 +270,13 @@ field :: proc "contextless" (file: []u8, of: Record, number: u32) -> (value: Fie
 @(private = "file")
 record_alignment :: proc "contextless" (file: []u8, of: Record) -> (alignment: u32) {
 	alignment = 1
-	for number in 0 ..< of.field_count {
+
+	for number in 0..<of.field_count {
 		if item, ok := field(file, of, number); ok && (item.type == u8(Type.Integer) || item.type == u8(Type.Handle)) {
 			alignment = max(alignment, field_size(item))
 		}
 	}
+
 	return alignment
 }
 
@@ -286,7 +288,8 @@ record_type :: proc "contextless" (file: []u8, index: u32) -> (value: Record, ok
 	if value.size > RECORD_SIZE_LIMIT || value.field_count > RECORD_SIZE_LIMIT / 4 {
 		return {}, false
 	}
-	for number in 0 ..< value.field_count {
+
+	for number in 0..<value.field_count {
 		item := field(file, value, number) or_return
 		size := field_size(item)
 		if size == 0 || item.offset > value.size || size > value.size - item.offset {
@@ -299,6 +302,7 @@ record_type :: proc "contextless" (file: []u8, index: u32) -> (value: Record, ok
 			return {}, false
 		}
 	}
+
 	if value.size % record_alignment(file, value) != 0 {
 		return {}, false
 	}
@@ -306,18 +310,20 @@ record_type :: proc "contextless" (file: []u8, index: u32) -> (value: Record, ok
 }
 
 records_equal :: proc "contextless" (file: []u8, index: u32, other_file: []u8, other_index: u32) -> bool {
-	first := record_type(file, index) or_return
+	first  := record_type(file, index) or_return
 	second := record_type(other_file, other_index) or_return
 	if first.size != second.size || first.field_count != second.field_count || string_at(file, first.name_offset, first.name_count) != string_at(other_file, second.name_offset, second.name_count) {
 		return false
 	}
-	for number in 0 ..< first.field_count {
+
+	for number in 0..<first.field_count {
 		a := field(file, first, number) or_return
 		b := field(other_file, second, number) or_return
 		if a.offset != b.offset || a.type != b.type || a.unsigned != b.unsigned || a.detail != b.detail || a.integer_unit != b.integer_unit || a.kind != b.kind || a.contract_enum != b.contract_enum || string_at(file, a.name_offset, a.name_count) != string_at(other_file, b.name_offset, b.name_count) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -327,9 +333,11 @@ field_integer :: proc "contextless" (record: []u8, item: Field) -> i64 {
 		return 0
 	}
 	bits: u64
-	for index in 0 ..< size {
+
+	for index in 0..<size {
 		bits |= u64(record[item.offset + index]) << (8 * index)
 	}
+
 	if !item.unsigned && size < 8 && bits >> (8 * size - 1) & 1 != 0 {
 		bits |= ~u64(0) << (8 * size)
 	}
@@ -353,7 +361,8 @@ field_integer_set :: proc "contextless" (record: []u8, item: Field, value: i64) 
 	if item.type != u8(Type.Integer) || u64(item.offset) > u64(len(record)) || u64(size) > u64(len(record)) - u64(item.offset) {
 		return
 	}
-	for index in 0 ..< size {
+
+	for index in 0..<size {
 		record[item.offset + index] = u8(u64(value) >> (8 * index))
 	}
 }
@@ -364,9 +373,11 @@ field_text :: proc "contextless" (record: []u8, item: Field) -> string {
 	}
 	bytes := record[item.offset:][:item.detail]
 	count := 0
+
 	for count < len(bytes) && bytes[count] != 0 {
 		count += 1
 	}
+
 	return string(bytes[:count])
 }
 
@@ -392,12 +403,14 @@ enum_member_name_valid :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 || len(name) > ENUM_MEMBER_NAME_CAPACITY || name[0] < 'a' || name[0] > 'z' {
 		return false
 	}
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		c := name[index]
 		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -432,7 +445,8 @@ enum_type :: proc "contextless" (file: []u8, index: u32) -> (value: Enum_Type, p
 	if len(string_at(file, value.name_offset, value.name_count)) == 0 {
 		return {}, .Bad_Member_Name
 	}
-	for number in 0 ..< value.member_count {
+
+	for number in 0..<value.member_count {
 		item, item_ok := enum_member(file, value, number)
 		if !item_ok {
 			return {}, .Bad_Member_Count
@@ -444,7 +458,8 @@ enum_type :: proc "contextless" (file: []u8, index: u32) -> (value: Enum_Type, p
 		if !enum_value_fits(value.size, value.unsigned, item.value) {
 			return {}, .Bad_Member_Value
 		}
-		for earlier in 0 ..< number {
+
+		for earlier in 0..<number {
 			other, _ := enum_member(file, value, earlier)
 			if string_at(file, other.name_offset, other.name_count) == name {
 				return {}, .Bad_Member_Name
@@ -454,6 +469,7 @@ enum_type :: proc "contextless" (file: []u8, index: u32) -> (value: Enum_Type, p
 			}
 		}
 	}
+
 	return value, .None
 }
 
@@ -462,27 +478,29 @@ enum_name :: proc "contextless" (file: []u8, of: Enum_Type) -> string {
 }
 
 enum_name_of_value :: proc "contextless" (file: []u8, of: Enum_Type, value: i64) -> (name: string, found: bool) {
-	for number in 0 ..< of.member_count {
+	for number in 0..<of.member_count {
 		item := enum_member(file, of, number) or_continue
 		if item.value == value {
 			return string_at(file, item.name_offset, item.name_count), true
 		}
 	}
+
 	return "", false
 }
 
 enum_value_of_name :: proc "contextless" (file: []u8, of: Enum_Type, name: string) -> (value: i64, found: bool) {
-	for number in 0 ..< of.member_count {
+	for number in 0..<of.member_count {
 		item := enum_member(file, of, number) or_continue
 		if string_at(file, item.name_offset, item.name_count) == name {
 			return item.value, true
 		}
 	}
+
 	return 0, false
 }
 
 enums_equal :: proc "contextless" (file: []u8, index: u32, other_file: []u8, other_index: u32) -> bool {
-	first, first_problem := enum_type(file, index)
+	first, first_problem   := enum_type(file, index)
 	second, second_problem := enum_type(other_file, other_index)
 	if first_problem != .None || second_problem != .None {
 		return false
@@ -490,34 +508,39 @@ enums_equal :: proc "contextless" (file: []u8, index: u32, other_file: []u8, oth
 	if first.size != second.size || first.unsigned != second.unsigned || first.member_count != second.member_count || enum_name(file, first) != enum_name(other_file, second) {
 		return false
 	}
-	for number in 0 ..< first.member_count {
+
+	for number in 0..<first.member_count {
 		a := enum_member(file, first, number) or_return
 		b := enum_member(other_file, second, number) or_return
 		if a.value != b.value || string_at(file, a.name_offset, a.name_count) != string_at(other_file, b.name_offset, b.name_count) {
 			return false
 		}
 	}
+
 	return true
 }
 
 enum_set_values_fit :: proc "contextless" (file: []u8, of: Enum_Type) -> bool {
-	for number in 0 ..< of.member_count {
+	for number in 0..<of.member_count {
 		item := enum_member(file, of, number) or_return
 		if item.value < 0 || item.value > ENUM_SET_MEMBER_VALUE_MOST {
 			return false
 		}
 	}
+
 	return true
 }
 
 enum_set_bits_fit :: proc "contextless" (file: []u8, of: Enum_Type, bits: u64) -> bool {
 	known: u64
-	for number in 0 ..< of.member_count {
+
+	for number in 0..<of.member_count {
 		item := enum_member(file, of, number) or_return
 		if item.value >= 0 && item.value <= ENUM_SET_MEMBER_VALUE_MOST {
 			known |= u64(1) << uint(item.value)
 		}
 	}
+
 	return bits & ~known == 0
 }
 
@@ -536,13 +559,13 @@ Enum_Description :: struct {
 }
 
 Field_Description :: struct {
-	name:          string,
-	offset:        u32,
-	type:          Type,
-	detail:        u32,
-	unsigned:      bool,
-	integer_unit:  units.Integer_Unit,
-	kind:          units.Field_Kind,
+	name:         string,
+	offset:       u32,
+	type:         Type,
+	detail:       u32,
+	unsigned:     bool,
+	integer_unit: units.Integer_Unit,
+	kind:         units.Field_Kind,
 	contract_enum: units.Contract_Enum,
 }
 
@@ -576,45 +599,51 @@ align8 :: proc "contextless" (v: int) -> int {
 // write encodes records and enums into output in the standalone binary schema format.
 write :: proc "contextless" (parts: Parts, output: []u8) -> (written: int, refusal: Refusal_Record) {
 	// Measure string bytes (byte 0 is NUL so offset 0 means empty).
-	str_bytes := 1
+	str_bytes   := 1
 	field_count := 0
+
 	for r in parts.records {
-		str_bytes += len(r.name)
+		str_bytes   += len(r.name)
 		field_count += len(r.fields)
+
 		for f in r.fields {
 			str_bytes += len(f.name)
 		}
 	}
+
 	member_count := 0
+
 	for e in parts.enums {
-		str_bytes += len(e.name)
+		str_bytes    += len(e.name)
 		member_count += len(e.members)
+
 		for m in e.members {
 			str_bytes += len(m.name)
 		}
 	}
 
-	rec_entries := len(parts.records) > 0 ? len(parts.records) + 1 : 0
-	fld_entries := field_count > 0 ? field_count + 1 : 0
-	enm_entries := len(parts.enums) > 0 ? len(parts.enums) + 1 : 0
-	mem_entries := member_count > 0 ? member_count + 1 : 0
+	rec_entries := len(parts.records) > 0 ?len(parts.records) + 1: 0
+	fld_entries := field_count > 0 ?field_count + 1: 0
+	enm_entries := len(parts.enums) > 0 ?len(parts.enums) + 1: 0
+	mem_entries := member_count > 0 ?member_count + 1: 0
 
-	cursor := align8(size_of(Header))
+	cursor  := align8(size_of(Header))
 	str_off := cursor
-	cursor = align8(cursor + str_bytes)
+	cursor   = align8(cursor + str_bytes)
 	rec_off := cursor
-	cursor = align8(cursor + rec_entries * size_of(Record))
+	cursor   = align8(cursor + rec_entries * size_of(Record))
 	fld_off := cursor
-	cursor = align8(cursor + fld_entries * size_of(Field))
+	cursor   = align8(cursor + fld_entries * size_of(Field))
 	enm_off := cursor
-	cursor = align8(cursor + enm_entries * size_of(Enum_Type))
+	cursor   = align8(cursor + enm_entries * size_of(Enum_Type))
 	mem_off := cursor
-	cursor = align8(cursor + mem_entries * size_of(Member))
+	cursor   = align8(cursor + mem_entries * size_of(Member))
 
 	if cursor > len(output) {
 		return 0, {refusal = .Buffer_Too_Small}
 	}
-	for i in 0 ..< cursor {
+
+	for i in 0..<cursor {
 		output[i] = 0
 	}
 
@@ -624,36 +653,40 @@ write :: proc "contextless" (parts: Parts, output: []u8) -> (written: int, refus
 			return 0, 0
 		}
 		off := u32(str_pos^)
-		copy(output[str_off + str_pos^:], transmute([]u8)s)
+		copy(output[str_off + str_pos^:], transmute([]u8) s)
 		str_pos^ += len(s)
 		return off, u32(len(s))
 	}
+
 	put_val :: proc "contextless" (output: []u8, offset: int, val: $T) {
 		v := val
 		intrinsics.mem_copy_non_overlapping(raw_data(output[offset:]), &v, size_of(T))
 	}
 
 	next_fld := u32(1)
+
 	for r, ri in parts.records {
 		name_off, name_cnt := put_str(output, str_off, &str_pos, r.name)
-		first_fld := len(r.fields) > 0 ? next_fld : u32(0)
+		first_fld := len(r.fields) > 0 ?next_fld: u32(0)
+
 		for f in r.fields {
 			fn_off, fn_cnt := put_str(output, str_off, &str_pos, f.name)
-			fld := Field{
-				name_offset   = fn_off,
-				name_count    = fn_cnt,
-				offset        = f.offset,
-				type          = u8(f.type),
-				unsigned      = f.unsigned,
-				integer_unit  = f.integer_unit,
-				detail        = f.detail,
-				kind          = u8(f.kind),
+			fld := Field {
+				name_offset  = fn_off,
+				name_count   = fn_cnt,
+				offset       = f.offset,
+				type         = u8(f.type),
+				unsigned     = f.unsigned,
+				integer_unit = f.integer_unit,
+				detail       = f.detail,
+				kind         = u8(f.kind),
 				contract_enum = u8(f.contract_enum),
 			}
 			put_val(output, fld_off + int(next_fld) * size_of(Field), fld)
 			next_fld += 1
 		}
-		rec := Record{
+
+		rec := Record {
 			name_offset = name_off,
 			name_count  = name_cnt,
 			size        = r.size,
@@ -664,12 +697,14 @@ write :: proc "contextless" (parts: Parts, output: []u8) -> (written: int, refus
 	}
 
 	next_mem := u32(1)
+
 	for e, ei in parts.enums {
 		name_off, name_cnt := put_str(output, str_off, &str_pos, e.name)
-		first_mem := len(e.members) > 0 ? next_mem : u32(0)
+		first_mem := len(e.members) > 0 ?next_mem: u32(0)
+
 		for m in e.members {
 			mn_off, mn_cnt := put_str(output, str_off, &str_pos, m.name)
-			mem := Member{
+			mem := Member {
 				name_offset = mn_off,
 				name_count  = mn_cnt,
 				value       = m.value,
@@ -677,7 +712,8 @@ write :: proc "contextless" (parts: Parts, output: []u8) -> (written: int, refus
 			put_val(output, mem_off + int(next_mem) * size_of(Member), mem)
 			next_mem += 1
 		}
-		enm := Enum_Type{
+
+		enm := Enum_Type {
 			name_offset  = name_off,
 			name_count   = name_cnt,
 			first_member = first_mem,
@@ -688,14 +724,14 @@ write :: proc "contextless" (parts: Parts, output: []u8) -> (written: int, refus
 		put_val(output, enm_off + (ei + 1) * size_of(Enum_Type), enm)
 	}
 
-	head := Header{
+	head := Header {
 		magic   = SCHEMA_MAGIC,
 		version = SCHEMA_VERSION,
-		tables  = {
+		tables = {
 			.Strings = {offset = u64(str_off), count = u32(str_bytes), record_size = 1},
 			.Records = {offset = u64(rec_off), count = u32(rec_entries), record_size = size_of(Record)},
-			.Fields  = {offset = u64(fld_off), count = u32(fld_entries), record_size = size_of(Field)},
-			.Enums   = {offset = u64(enm_off), count = u32(enm_entries), record_size = size_of(Enum_Type)},
+			.Fields = {offset = u64(fld_off), count = u32(fld_entries), record_size = size_of(Field)},
+			.Enums = {offset = u64(enm_off), count = u32(enm_entries), record_size = size_of(Enum_Type)},
 			.Members = {offset = u64(mem_off), count = u32(mem_entries), record_size = size_of(Member)},
 		},
 	}

@@ -11,14 +11,14 @@
 lex_parser :: #import "lex:parser"
 lex_tools :: #import "lex:tools"
 
-LEX_VERSION                  :: "0.1.0"
+LEX_VERSION :: "0.1.0"
 CLI_LINT_DIAGNOSTIC_CAPACITY :: 256
-CLI_MESSAGE_BUFFER_BYTES     :: 256
-CLI_ARENA_BYTES              :: 64 * 1024 * 1024
+CLI_MESSAGE_BUFFER_BYTES :: 256
+CLI_ARENA_BYTES :: 64 * 1024 * 1024
 
-EXIT_OK      :: 0
+EXIT_OK :: 0
 EXIT_FAILURE :: 1
-EXIT_USAGE   :: 2
+EXIT_USAGE :: 2
 
 write_out :: proc(text: string) {
 	_ = os.write_standard_output(text)
@@ -54,7 +54,8 @@ main :: proc() -> int {
 
 run_cli :: proc(arena: ^memory.Arena, args: []string) -> int {
 	color_mode := Color_Mode.Auto
-	rest := collections.array_make(string, 0, memory.arena_allocator(arena))
+	rest       := collections.array_make(string, 0, memory.arena_allocator(arena))
+
 	for arg in args {
 		cm, matched, valid := parse_color_flag(arg)
 		if matched {
@@ -70,8 +71,8 @@ run_cli :: proc(arena: ^memory.Arena, args: []string) -> int {
 		}
 	}
 
-	out_style := style_for_stdout(arena, color_mode)
-	err_style := style_for_stderr(arena, color_mode)
+	out_style  := style_for_stdout(arena, color_mode)
+	err_style  := style_for_stderr(arena, color_mode)
 	rest_slice := collections.to_slice(&rest)
 
 	if len(rest_slice) == 0 {
@@ -112,11 +113,11 @@ print_help :: proc(arena: ^memory.Arena, style: Output_Style) {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 
-	heading_lex := style_heading(arena, style, "lex")
+	heading_lex   := style_heading(arena, style, "lex")
 	heading_usage := style_heading(arena, style, "Usage:")
-	heading_cmds := style_heading(arena, style, "Commands:")
-	heading_opts := style_heading(arena, style, "Global options:")
-	accent_lex := style_accent(arena, style, "lex")
+	heading_cmds  := style_heading(arena, style, "Commands:")
+	heading_opts  := style_heading(arena, style, "Global options:")
+	accent_lex    := style_accent(arena, style, "lex")
 
 	write_out_fmt(
 		"{0} — typed, lazy expression and declaration language\n\n{1}\n  {2} eval <file> [field_path] [--json]\n  {2} eval -e <expr> [field_path] [--json]\n  {2} fmt [--check] <file>...\n  {2} lint <file>...\n  {2} check <file>...\n  {2} repl\n  {2} search <file> [query] [--json]\n  {2} lpf --descriptor <fd> --size <bytes>\n  {2} version\n\n{3}\n  eval       Evaluate a .lex file or inline expression in pure declaration mode\n  fmt        Format .lex files canonically in place (or verify with --check)\n  lint       Run static token and syntax diagnostics without executing effects\n  check      Verify formatting, static lint, and pure evaluation for each file\n  repl       Run interactive expressions with persistent session bindings\n  search     Search described lexicon outputs by name, subjects, keywords, and about\n  lpf        Run the shared-memory Language Provider Format server for .lex files\n  version    Print the lex version\n\n{4}\n  --color=auto|always|never    Control ANSI terminal styling (respects NO_COLOR)\n  -h, --help                   Show this help message\n  -v, --version                Print version information\n",
@@ -129,13 +130,14 @@ print_help :: proc(arena: ^memory.Arena, style: Output_Style) {
 }
 
 cmd_eval :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) -> int {
-	form := driver.Value_Form.Lex
+	form        := driver.Value_Form.Lex
 	inline_expr := ""
-	has_inline := false
-	file_path := ""
-	field_path := ""
+	has_inline  := false
+	file_path   := ""
+	field_path  := ""
 
 	index := 0
+
 	for index < len(args) {
 		arg := args[index]
 		if arg == "--json" {
@@ -145,9 +147,9 @@ cmd_eval :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) 
 				write_err_fmt("{}: {} requires an expression argument\n", style_error(arena, err_style, "lex eval"), arg)
 				return EXIT_USAGE
 			}
-			index += 1
+			index      += 1
 			inline_expr = args[index]
-			has_inline = true
+			has_inline  = true
 		} else if strings.has_prefix(arg, "-") {
 			write_err_fmt("{}: unknown option \"{}\"\n", style_error(arena, err_style, "lex eval"), arg)
 			return EXIT_USAGE
@@ -187,7 +189,7 @@ cmd_eval :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) 
 	if len(folder) == 0 {
 		folder = "."
 	}
-	text, problem := driver.eval_source_to_text(arena, file_path, transmute(string)raw, folder, form, field_path)
+	text, problem := driver.eval_source_to_text(arena, file_path, transmute(string) raw, folder, form, field_path)
 	if len(problem) != 0 {
 		write_err_fmt("{}: {}\n", style_error(arena, err_style, "error"), problem)
 		return EXIT_FAILURE
@@ -199,7 +201,8 @@ cmd_eval :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) 
 
 cmd_fmt :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) -> int {
 	check_only := false
-	files := collections.array_make(string, 0, memory.arena_allocator(arena))
+	files      := collections.array_make(string, 0, memory.arena_allocator(arena))
+
 	for arg in args {
 		if arg == "--check" {
 			check_only = true
@@ -212,12 +215,14 @@ cmd_fmt :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) -
 			}
 		}
 	}
+
 	file_slice := collections.to_slice(&files)
 	if len(file_slice) == 0 {
 		write_err_fmt("{}: expected at least one file\n", style_error(arena, err_style, "lex fmt"))
 		return EXIT_USAGE
 	}
 	failed := false
+
 	for file_path in file_slice {
 		mark := memory.arena_mark(arena)
 		if !format_one_file(arena, file_path, check_only, err_style) {
@@ -225,6 +230,7 @@ cmd_fmt :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) -
 		}
 		memory.arena_reset(arena, mark)
 	}
+
 	return EXIT_FAILURE if failed else EXIT_OK
 }
 
@@ -234,7 +240,7 @@ format_one_file :: proc(arena: ^memory.Arena, file_path: string, check_only: boo
 		write_err_fmt("{}: cannot read {}\n", style_error(arena, err_style, "error"), file_path)
 		return false
 	}
-	source := transmute(string)raw
+	source := transmute(string) raw
 	formatted, fmt_err := driver.format_source_string(arena, source)
 	if fmt_err != .None {
 		write_err_fmt(
@@ -253,7 +259,7 @@ format_one_file :: proc(arena: ^memory.Arena, file_path: string, check_only: boo
 		return true
 	}
 	if formatted != source {
-		if os.write_entire_file(file_path, transmute([]u8)formatted) != .None {
+		if os.write_entire_file(file_path, transmute([]u8) formatted) != .None {
 			write_err_fmt("{}: cannot write {}\n", style_error(arena, err_style, "error"), file_path)
 			return false
 		}
@@ -263,6 +269,7 @@ format_one_file :: proc(arena: ^memory.Arena, file_path: string, check_only: boo
 
 cmd_lint :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) -> int {
 	files := collections.array_make(string, 0, memory.arena_allocator(arena))
+
 	for arg in args {
 		if strings.has_prefix(arg, "-") {
 			write_err_fmt("{}: unknown option \"{}\"\n", style_error(arena, err_style, "lex lint"), arg)
@@ -272,12 +279,14 @@ cmd_lint :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) 
 			return EXIT_FAILURE
 		}
 	}
+
 	file_slice := collections.to_slice(&files)
 	if len(file_slice) == 0 {
 		write_err_fmt("{}: expected at least one file\n", style_error(arena, err_style, "lex lint"))
 		return EXIT_USAGE
 	}
 	failed := false
+
 	for file_path in file_slice {
 		mark := memory.arena_mark(arena)
 		if !lint_one_file(arena, file_path, err_style) {
@@ -285,6 +294,7 @@ cmd_lint :: proc(arena: ^memory.Arena, args: []string, err_style: Output_Style) 
 		}
 		memory.arena_reset(arena, mark)
 	}
+
 	return EXIT_FAILURE if failed else EXIT_OK
 }
 
@@ -294,39 +304,39 @@ lint_one_file :: proc(arena: ^memory.Arena, file_path: string, err_style: Output
 		write_err_fmt("{}: cannot read {}\n", style_error(arena, err_style, "error"), file_path)
 		return false
 	}
-	source := transmute(string)raw
+	source   := transmute(string) raw
 	node_cap := max(len(source) + 64, lex_tools.LINT_INLINE_NODE_CAPACITY)
-	int_cap := max(len(source) / 4 + 32, lex_tools.LINT_INLINE_INT_CONST_CAPACITY)
+	int_cap  := max(len(source) / 4 + 32, lex_tools.LINT_INLINE_INT_CONST_CAPACITY)
 
 	lint_mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, lint_mark)
 
-	nodes, ok_n := memory.arena_allocate_slice_uninitialized(arena, lex_parser.Ast_Node, node_cap)
-	extra, ok_e := memory.arena_allocate_slice_uninitialized(arena, lex_parser.Node_Index, node_cap)
+	nodes, ok_n   := memory.arena_allocate_slice_uninitialized(arena, lex_parser.Ast_Node, node_cap)
+	extra, ok_e   := memory.arena_allocate_slice_uninitialized(arena, lex_parser.Node_Index, node_cap)
 	scratch, ok_s := memory.arena_allocate_slice_uninitialized(arena, lex_parser.Node_Index, node_cap)
-	ints, ok_i := memory.arena_allocate_slice_uninitialized(arena, i64, int_cap)
+	ints, ok_i    := memory.arena_allocate_slice_uninitialized(arena, i64, int_cap)
 	lint_slab: []u8
 	defer if len(lint_slab) > 0 do _ = os.memory_free(lint_slab)
 	if !(ok_n && ok_e && ok_s && ok_i) {
 		memory.arena_reset(arena, lint_mark)
-		nodes_bytes := node_cap * size_of(lex_parser.Ast_Node)
-		extra_bytes := node_cap * size_of(lex_parser.Node_Index)
-		ints_bytes := int_cap * size_of(i64)
+		nodes_bytes   := node_cap * size_of(lex_parser.Ast_Node)
+		extra_bytes   := node_cap * size_of(lex_parser.Node_Index)
+		ints_bytes    := int_cap * size_of(i64)
 		slab, slab_ok := os.memory_allocate(nodes_bytes + extra_bytes * 2 + ints_bytes)
 		if !slab_ok {
 			write_err("lex: cannot allocate lint workspace\n")
 			return false
 		}
 		lint_slab = slab
-		base := raw_data(lint_slab)
-		nodes = ([^]lex_parser.Ast_Node)(base)[:node_cap]
-		extra = ([^]lex_parser.Node_Index)(&lint_slab[nodes_bytes])[:node_cap]
-		scratch = ([^]lex_parser.Node_Index)(&lint_slab[nodes_bytes + extra_bytes])[:node_cap]
-		ints = ([^]i64)(&lint_slab[nodes_bytes + extra_bytes * 2])[:int_cap]
+		base     := raw_data(lint_slab)
+		nodes     = ([^]lex_parser.Ast_Node)(base)[:node_cap]
+		extra     = ([^]lex_parser.Node_Index)(&lint_slab[nodes_bytes])[:node_cap]
+		scratch   = ([^]lex_parser.Node_Index)(&lint_slab[nodes_bytes + extra_bytes])[:node_cap]
+		ints      = ([^]i64)(&lint_slab[nodes_bytes + extra_bytes * 2])[:int_cap]
 	}
 
-	storage := lex_parser.Tree_Storage{
-		nodes            = nodes,
+	storage := lex_parser.Tree_Storage {
+		nodes = nodes,
 		extra_children   = extra,
 		scratch_children = scratch,
 		int_consts       = ints,
@@ -335,9 +345,10 @@ lint_one_file :: proc(arena: ^memory.Arena, file_path: string, err_style: Output
 	count, truncated := lex_tools.lex_lint_with_storage(source, storage, diags[:])
 
 	msg_buf: [CLI_MESSAGE_BUFFER_BYTES]u8
-	for i in 0 ..< count {
-		d := diags[i]
-		msg := lex_tools.lint_diagnostic_message(d, msg_buf[:])
+
+	for i in 0..<count {
+		d        := diags[i]
+		msg      := lex_tools.lint_diagnostic_message(d, msg_buf[:])
 		sev_text := lex_tools.lint_severity_name(d.severity)
 		sev_styled := style_error(arena, err_style, sev_text) if d.severity == .Error else style_warning(arena, err_style, sev_text)
 		write_err_fmt(
@@ -350,6 +361,7 @@ lint_one_file :: proc(arena: ^memory.Arena, file_path: string, err_style: Output
 			msg,
 		)
 	}
+
 	if truncated {
 		write_err_fmt("{}: {}: additional diagnostics omitted\n", style_warning(arena, err_style, "warning"), file_path)
 	}
@@ -358,6 +370,7 @@ lint_one_file :: proc(arena: ^memory.Arena, file_path: string, err_style: Output
 
 cmd_check :: proc(arena: ^memory.Arena, args: []string, out_style: Output_Style, err_style: Output_Style) -> int {
 	files := collections.array_make(string, 0, memory.arena_allocator(arena))
+
 	for arg in args {
 		if strings.has_prefix(arg, "-") {
 			write_err_fmt("{}: unknown option \"{}\"\n", style_error(arena, err_style, "lex check"), arg)
@@ -367,24 +380,26 @@ cmd_check :: proc(arena: ^memory.Arena, args: []string, out_style: Output_Style,
 			return EXIT_FAILURE
 		}
 	}
+
 	file_slice := collections.to_slice(&files)
 	if len(file_slice) == 0 {
 		write_err_fmt("{}: expected at least one file\n", style_error(arena, err_style, "lex check"))
 		return EXIT_USAGE
 	}
 	failed := false
+
 	for file_path in file_slice {
-		mark := memory.arena_mark(arena)
-		fmt_ok := format_one_file(arena, file_path, true, err_style)
+		mark    := memory.arena_mark(arena)
+		fmt_ok  := format_one_file(arena, file_path, true, err_style)
 		lint_ok := lint_one_file(arena, file_path, err_style)
 		raw, read_err := os.read_entire_file(file_path, memory.arena_allocator(arena))
-		eval_ok := false
+		eval_ok       := false
 		if read_err == .None {
 			folder := path.parent(file_path)
 			if len(folder) == 0 {
 				folder = "."
 			}
-			_, problem := driver.evaluate_source(arena, file_path, transmute(string)raw, folder, "")
+			_, problem := driver.evaluate_source(arena, file_path, transmute(string) raw, folder, "")
 			if len(problem) != 0 {
 				write_err_fmt("{}: {}\n", style_error(arena, err_style, "error"), problem)
 			} else {
@@ -398,5 +413,6 @@ cmd_check :: proc(arena: ^memory.Arena, args: []string, out_style: Output_Style,
 		}
 		memory.arena_reset(arena, mark)
 	}
+
 	return EXIT_FAILURE if failed else EXIT_OK
 }

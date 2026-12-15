@@ -11,14 +11,14 @@
 #import "lex:driver"
 
 docs_verify :: proc(arena: ^memory.Arena) -> bool {
-	alloc := memory.arena_allocator(arena)
+	alloc      := memory.arena_allocator(arena)
 	html_files := collections.array_make(string, 0, alloc)
 	if !site_collect_html_files(arena, SITE_SOURCE, SITE_SOURCE, &html_files) {
 		return false
 	}
 
 	verified := 0
-	ok := true
+	ok       := true
 
 	for rel in collections.to_slice(&html_files) {
 		full := path.join(SITE_SOURCE, rel, allocator = alloc)
@@ -28,8 +28,8 @@ docs_verify :: proc(arena: ^memory.Arena) -> bool {
 			write_stderr_fmt("lextool: docs_verify: cannot read {}\n", full)
 			return false
 		}
-		count, page_ok := verify_html_examples(arena, full, transmute(string)raw)
-		verified += count
+		count, page_ok := verify_html_examples(arena, full, transmute(string) raw)
+		verified       += count
 		if !page_ok {
 			ok = false
 		}
@@ -42,7 +42,7 @@ docs_verify :: proc(arena: ^memory.Arena) -> bool {
 		write_stderr_fmt("lextool: docs_verify: cannot read {}\n", skill_path)
 		return false
 	}
-	skill_count, skill_ok := verify_skill_examples(arena, skill_path, transmute(string)skill_raw)
+	skill_count, skill_ok := verify_skill_examples(arena, skill_path, transmute(string) skill_raw)
 	verified += skill_count
 	if !skill_ok {
 		ok = false
@@ -76,32 +76,33 @@ extract_attr :: proc(arena: ^memory.Arena, tag_attrs: string, attr_name: string)
 
 @(private = "file")
 verify_html_examples :: proc(arena: ^memory.Arena, file_path: string, html: string) -> (verified: int, ok: bool) {
-	ok = true
+	ok  = true
 	at := 0
+
 	for at < len(html) {
 		rel := strings.index_string(html[at:], "<pre class=\"lex\"")
 		if rel < 0 {
 			break
 		}
 		pre_start := at + rel
-		gt := strings.index_byte(html[pre_start:], '>')
+		gt        := strings.index_byte(html[pre_start:], '>')
 		if gt < 0 {
 			break
 		}
-		attrs := html[pre_start:pre_start + gt]
+		attrs     := html[pre_start:pre_start + gt]
 		code_open := strings.index_string(html[pre_start + gt:], "<code>")
 		if code_open < 0 {
 			at = pre_start + gt + 1
 			continue
 		}
-		code_start := pre_start + gt + code_open + len("<code>")
+		code_start   := pre_start + gt + code_open + len("<code>")
 		code_end_rel := strings.index_string(html[code_start:], "</code></pre>")
 		if code_end_rel < 0 {
 			break
 		}
 		mark := memory.arena_mark(arena)
 		code := html_unescape(arena, html[code_start:code_start + code_end_rel])
-		at = code_start + code_end_rel + len("</code></pre>")
+		at    = code_start + code_end_rel + len("</code></pre>")
 
 		if check_fmt, has_fmt := extract_attr(arena, attrs, "data-check-fmt"); has_fmt && check_fmt == "true" {
 			formatted, fmt_err := driver.format_source_string(arena, code)
@@ -139,42 +140,46 @@ verify_html_examples :: proc(arena: ^memory.Arena, file_path: string, html: stri
 		}
 		memory.arena_reset(arena, mark)
 	}
+
 	return verified, ok
 }
 
 @(private = "file")
 verify_skill_examples :: proc(arena: ^memory.Arena, file_path: string, md: string) -> (verified: int, ok: bool) {
-	ok = true
+	ok     = true
 	lines := split_lines(arena, md)
-	i := 0
+	i     := 0
+
 	for i < len(lines) {
-		line := strings.trim_space(lines[i])
-		is_lex := strings.has_prefix(line, "<!-- lex-expect:") && strings.has_suffix(line, "-->")
+		line    := strings.trim_space(lines[i])
+		is_lex  := strings.has_prefix(line, "<!-- lex-expect:") && strings.has_suffix(line, "-->")
 		is_json := strings.has_prefix(line, "<!-- lex-expect-json:") && strings.has_suffix(line, "-->")
 		if !is_lex && !is_json {
 			i += 1
 			continue
 		}
 		prefix_len := len("<!-- lex-expect-json:") if is_json else len("<!-- lex-expect:")
-		expected := strings.trim_space(line[prefix_len:len(line) - len("-->")])
+		expected   := strings.trim_space(line[prefix_len:len(line) - len("-->")])
 		i += 1
 		if i >= len(lines) || strings.trim_space(lines[i]) != "```lex" {
 			write_stderr_fmt("lextool: docs_verify: {}:{}: expected ```lex fence after marker\n", file_path, i + 1)
 			ok = false
 			continue
 		}
-		i += 1
-		mark := memory.arena_mark(arena)
+		i      += 1
+		mark   := memory.arena_mark(arena)
 		code_b := strings.builder_make(0, memory.arena_allocator(arena))
+
 		for i < len(lines) && strings.trim_space(lines[i]) != "```" {
 			if code_b.length > 0 {
 				_ = strings.builder_write_byte(&code_b, '\n')
 			}
 			_, _ = strings.builder_write_string(&code_b, lines[i])
-			i += 1
+			i   += 1
 		}
-		code := strings.to_string(&code_b)
-		form := driver.Value_Form.Json if is_json else driver.Value_Form.Lex
+
+		code         := strings.to_string(&code_b)
+		form         := driver.Value_Form.Json if is_json else driver.Value_Form.Lex
 		got, problem := driver.eval_source_to_text(arena, file_path, code, ".", form, "")
 		if len(problem) != 0 {
 			write_stderr_fmt("lextool: docs_verify: {}: SKILL.md example failed: {}\nsource:\n{}\n", file_path, problem, code)
@@ -185,7 +190,8 @@ verify_skill_examples :: proc(arena: ^memory.Arena, file_path: string, md: strin
 		}
 		memory.arena_reset(arena, mark)
 		verified += 1
-		i += 1
+		i        += 1
 	}
+
 	return verified, ok
 }

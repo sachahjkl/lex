@@ -8,7 +8,7 @@
 repeat_str :: proc(arena: ^memory.Arena, text: string, count: int) -> string {
 	b := strings.builder_make(len(text) * count if (len(text) > 0 && count > 0) else 0, memory.arena_allocator(arena))
 	if len(text) > 0 && count > 0 {
-		for _ in 0 ..< count {
+		for _ in 0..<count {
 			_, _ = strings.builder_write_string(&b, text)
 		}
 	}
@@ -17,56 +17,64 @@ repeat_str :: proc(arena: ^memory.Arena, text: string, count: int) -> string {
 
 concat_parts :: proc(arena: ^memory.Arena, parts: []string) -> string {
 	total := 0
+
 	for p in parts {
 		total += len(p)
 	}
+
 	b := strings.builder_make(total, memory.arena_allocator(arena))
+
 	for p in parts {
 		_, _ = strings.builder_write_string(&b, p)
 	}
+
 	return strings.to_string(&b)
 }
 
 concat2 :: proc(arena: ^memory.Arena, a: string, b: string) -> string {
-	parts := [2]string{a, b}
+	parts := [2]string {a, b}
 	return concat_parts(arena, parts[:])
 }
 
 concat3 :: proc(arena: ^memory.Arena, a: string, b: string, c: string) -> string {
-	parts := [3]string{a, b, c}
+	parts := [3]string {a, b, c}
 	return concat_parts(arena, parts[:])
 }
 
 concat4 :: proc(arena: ^memory.Arena, a: string, b: string, c: string, d: string) -> string {
-	parts := [4]string{a, b, c, d}
+	parts := [4]string {a, b, c, d}
 	return concat_parts(arena, parts[:])
 }
 
 concat5 :: proc(arena: ^memory.Arena, a: string, b: string, c: string, d: string, e: string) -> string {
-	parts := [5]string{a, b, c, d, e}
+	parts := [5]string {a, b, c, d, e}
 	return concat_parts(arena, parts[:])
 }
 
 join_strings :: proc(arena: ^memory.Arena, parts: []string, sep: string) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for p, i in parts {
 		if i > 0 {
 			_, _ = strings.builder_write_string(&b, sep)
 		}
 		_, _ = strings.builder_write_string(&b, p)
 	}
+
 	return strings.to_string(&b)
 }
 
 index_any :: proc(text: string, chars: string) -> int {
-	for i in 0 ..< len(text) {
+	for i in 0..<len(text) {
 		ch := text[i]
-		for j in 0 ..< len(chars) {
+
+		for j in 0..<len(chars) {
 			if ch == chars[j] {
 				return i
 			}
 		}
 	}
+
 	return -1
 }
 
@@ -80,38 +88,42 @@ builder_append_padded_int :: proc(b: ^strings.Builder, value: int, width: int) {
 	count := 0
 	if v == 0 {
 		digits[0] = '0'
-		count = 1
+		count     = 1
 	} else {
 		for v > 0 {
 			digits[count] = '0' + u8(v % 10)
-			count += 1
+			count        += 1
 			v /= 10
 		}
 	}
 	w := width
+
 	for count < w {
-		_ = strings.builder_write_byte(b, '0')
+		_  = strings.builder_write_byte(b, '0')
 		w -= 1
 	}
+
 	for i := count - 1; i >= 0; i -= 1 {
 		_ = strings.builder_write_byte(b, digits[i])
 	}
 }
 
 hash_literal_arena :: proc(arena: ^memory.Arena, hash: blake3.Hash) -> string {
-	hex := "0123456789abcdef"
+	hex     := "0123456789abcdef"
 	buf, ok := memory.arena_allocate_bytes(arena, 7 + 64, 1)
 	assert(ok)
 	copy(buf[:7], "blake3:")
+
 	for b, i in hash {
-		buf[7 + i * 2] = hex[b >> 4]
+		buf[7 + i * 2]     = hex[b >> 4]
 		buf[7 + i * 2 + 1] = hex[b & 0x0f]
 	}
+
 	return string(buf)
 }
 
 hash_literal_of_arena :: proc(arena: ^memory.Arena, tag: string) -> (hash: blake3.Hash, text: string) {
-	hash = blake3.hash(transmute([]u8)tag)
+	hash = blake3.hash(transmute([]u8) tag)
 	return hash, hash_literal_arena(arena, hash)
 }
 

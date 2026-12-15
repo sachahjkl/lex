@@ -6,9 +6,9 @@
 #import "std:os"
 #import "std:strings"
 
-FRAGMENT_TYPES :: [6]string{"Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"}
+FRAGMENT_TYPES :: [6]string {"Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"}
 SUBJECT_SIZE_MAX :: 48
-ROADMAP_SECTIONS :: [4]string{"## Now", "## Next", "## Later", "## Maybe"}
+ROADMAP_SECTIONS :: [4]string {"## Now", "## Next", "## Later", "## Maybe"}
 ROADMAP_SECTIONS_REQUIRED :: 3
 
 @(private = "file")
@@ -30,15 +30,16 @@ file_read :: proc(state: ^Check_State, file_path: string) -> (text: string, ok: 
 		fault(state, file_path, 1, "cannot read the file")
 		return "", false
 	}
-	return transmute(string)data, true
+	return transmute(string) data, true
 }
 
 check :: proc(arena: ^memory.Arena) -> bool {
-	state := Check_State{arena = arena}
+	state       := Check_State {arena = arena}
 	entries, ok := entries_sorted(arena, "changelog.d")
 	if !ok {
 		return false
 	}
+
 	for entry in entries {
 		if entry.name == "README.md" {
 			continue
@@ -53,6 +54,7 @@ check :: proc(arena: ^memory.Arena) -> bool {
 			fragment_text_check(&state, file_path, text)
 		}
 	}
+
 	if text, read := file_read(&state, "ROADMAP.md"); read {
 		roadmap_check(&state, "ROADMAP.md", text)
 	}
@@ -68,7 +70,8 @@ is_digit :: proc "contextless" (c: u8) -> bool {
 fragment_name_check :: proc(state: ^Check_State, file_path: string, name: string) {
 	prefix_size :: len("yyyymmdd-hhmmss-")
 	well_formed := len(name) > prefix_size + len(".md") && strings.has_suffix(name, ".md")
-	for i in 0 ..< prefix_size {
+
+	for i in 0..<prefix_size {
 		if !well_formed {
 			break
 		}
@@ -78,6 +81,7 @@ fragment_name_check :: proc(state: ^Check_State, file_path: string, name: string
 			well_formed = is_digit(name[i])
 		}
 	}
+
 	if !well_formed {
 		fault(state, file_path, 1, "the name is not <yyyymmdd-hhmmss>-<subject>.md")
 		return
@@ -89,7 +93,8 @@ fragment_name_check :: proc(state: ^Check_State, file_path: string, name: string
 			fault(state, file_path, 1, msg)
 		}
 	}
-	for i in 0 ..< len(subject) {
+
+	for i in 0..<len(subject) {
 		c := subject[i]
 		if !(('a' <= c && c <= 'z') || is_digit(c) || c == '-') {
 			fault(state, file_path, 1, "the subject has a byte outside a-z, 0-9 and -")
@@ -103,19 +108,21 @@ is_fragment_type :: proc "contextless" (value: string) -> bool {
 	for v in FRAGMENT_TYPES {
 		if v == value do return true
 	}
+
 	return false
 }
 
 @(private = "file")
 fragment_text_check :: proc(state: ^Check_State, file_path: string, raw_text: string) {
-	text := replace_all(state.arena, raw_text, "\r\n", "\n")
+	text    := replace_all(state.arena, raw_text, "\r\n", "\n")
 	trimmed := trim_right_byte(text, '\n')
-	lines := split_lines(state.arena, trimmed)
+	lines   := split_lines(state.arena, trimmed)
 	if !strings.has_suffix(text, "\n") {
 		fault(state, file_path, len(lines), "the file does not end with a newline")
 	} else if len(text) - len(trimmed) > 1 {
 		fault(state, file_path, len(lines) + 1, "the file ends with an empty line")
 	}
+
 	for line, i in lines {
 		if strings.index_byte(line, '\t') >= 0 {
 			fault(state, file_path, i + 1, "the line has a tab")
@@ -124,7 +131,8 @@ fragment_text_check :: proc(state: ^Check_State, file_path: string, raw_text: st
 			fault(state, file_path, i + 1, "the line starts or ends with a space")
 		}
 	}
-	has_type := strings.has_prefix(lines[0], "type: ")
+
+	has_type  := strings.has_prefix(lines[0], "type: ")
 	frag_type := lines[0][len("type: "):] if has_type else ""
 	if !has_type || !is_fragment_type(frag_type) {
 		fault(state, file_path, 1, "line 1 is not type: <Added|Changed|Deprecated|Removed|Fixed|Security>")
@@ -139,8 +147,9 @@ fragment_text_check :: proc(state: ^Check_State, file_path: string, raw_text: st
 	if !strings.has_prefix(lines[2], "**") {
 		fault(state, file_path, 3, "the entry does not start with a bold summary")
 	}
+
 	for i := 2; i < len(lines); i += 1 {
-		line := lines[i]
+		line   := lines[i]
 		number := i + 1
 		if line == "" {
 			fault(state, file_path, number, "the entry has an empty line; it must be one paragraph")
@@ -159,8 +168,9 @@ roadmap_check :: proc(state: ^Check_State, file_path: string, text: string) {
 		fault(state, file_path, 1, "the title is not # Roadmap")
 	}
 	next := 0
+
 	for i := 1; i < len(lines); i += 1 {
-		line := lines[i]
+		line   := lines[i]
 		number := i + 1
 		if strings.has_prefix(line, "#") {
 			if next < len(ROADMAP_SECTIONS) && line == ROADMAP_SECTIONS[next] {
@@ -177,6 +187,7 @@ roadmap_check :: proc(state: ^Check_State, file_path: string, text: string) {
 			fault(state, file_path, number, "the line is not an entry of the form - **summary**: text")
 		}
 	}
+
 	if next < ROADMAP_SECTIONS_REQUIRED {
 		msg := format.to_string("the section {} is missing", ROADMAP_SECTIONS[next], allocator = memory.arena_allocator(state.arena))
 		if len(msg) > 0 {

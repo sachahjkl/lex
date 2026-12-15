@@ -57,15 +57,15 @@ HASH_LITERAL_LENGTH :: len("blake3:") + 2 * blake3.HASH_SIZE
 // the line of its name, one line for each field with its value, and its
 // last line.
 PIN_TEXT_BYTES_MOST ::
-	len("  ") + NAME_BYTES_MOST + len(" = {\n") +
-	len("    address = \"\",\n") + ADDRESS_BYTES_MOST +
-	len("    branch = \"\",\n") + REFERENCE_BYTES_MOST +
-	len("    commit = \"\",\n") + COMMIT_LENGTH +
-	len("    nix_archive_hash = \"\",\n") + NIX_ARCHIVE_HASH_LENGTH +
-	len("    signature = ,\n") + HASH_LITERAL_LENGTH +
-	len("    tree = ,\n") + HASH_LITERAL_LENGTH +
-	len("    version = \"\",\n") + REFERENCE_BYTES_MOST +
-	len("  },\n")
+len("  ") + NAME_BYTES_MOST + len(" = {\n") +
+len("    address = \"\",\n") + ADDRESS_BYTES_MOST +
+len("    branch = \"\",\n") + REFERENCE_BYTES_MOST +
+len("    commit = \"\",\n") + COMMIT_LENGTH +
+len("    nix_archive_hash = \"\",\n") + NIX_ARCHIVE_HASH_LENGTH +
+len("    signature = ,\n") + HASH_LITERAL_LENGTH +
+len("    tree = ,\n") + HASH_LITERAL_LENGTH +
+len("    version = \"\",\n") + REFERENCE_BYTES_MOST +
+len("  },\n")
 
 // Computed: the canonical text of the most pins, each at its bound.
 PINS_TEXT_BYTES_MOST :: len("{\n}\n") + PINS_MOST * PIN_TEXT_BYTES_MOST
@@ -74,14 +74,14 @@ PINS_TEXT_BYTES_MOST :: len("{\n}\n") + PINS_MOST * PIN_TEXT_BYTES_MOST
 // its name, the tag and the count of its record, and for each field its
 // name, its tag, and its text with its length or its hash.
 PIN_OUTPUT_BYTES_MOST ::
-	4 + NAME_BYTES_MOST + 1 + 4 +
-	4 + len("address") + 1 + 4 + ADDRESS_BYTES_MOST +
-	4 + len("branch") + 1 + 4 + REFERENCE_BYTES_MOST +
-	4 + len("commit") + 1 + 4 + COMMIT_LENGTH +
-	4 + len("nix_archive_hash") + 1 + 4 + NIX_ARCHIVE_HASH_LENGTH +
-	4 + len("signature") + 1 + blake3.HASH_SIZE +
-	4 + len("tree") + 1 + blake3.HASH_SIZE +
-	4 + len("version") + 1 + 4 + REFERENCE_BYTES_MOST
+4 + NAME_BYTES_MOST + 1 + 4 +
+4 + len("address") + 1 + 4 + ADDRESS_BYTES_MOST +
+4 + len("branch") + 1 + 4 + REFERENCE_BYTES_MOST +
+4 + len("commit") + 1 + 4 + COMMIT_LENGTH +
+4 + len("nix_archive_hash") + 1 + 4 + NIX_ARCHIVE_HASH_LENGTH +
+4 + len("signature") + 1 + blake3.HASH_SIZE +
+4 + len("tree") + 1 + blake3.HASH_SIZE +
+4 + len("version") + 1 + 4 + REFERENCE_BYTES_MOST
 
 // Computed: the canonical output of the most pins, each at its bound.
 PINS_OUTPUT_BYTES_MOST :: declaration_eval.OUTPUT_HEADER_BYTES + 1 + 4 + PINS_MOST * PIN_OUTPUT_BYTES_MOST
@@ -89,73 +89,73 @@ PINS_OUTPUT_BYTES_MOST :: declaration_eval.OUTPUT_HEADER_BYTES + 1 + 4 + PINS_MO
 // The fields of a pin, in the byte order of their names: the order of the
 // canonical form and of the canonical output of a record.
 Pin_Field :: enum u8 {
-	None             = 0,
-	Address          = 1,
-	Branch           = 2,
-	Commit           = 3,
+	None    = 0,
+	Address = 1,
+	Branch  = 2,
+	Commit  = 3,
 	Nix_Archive_Hash = 4,
 	Signature        = 5,
-	Tree             = 6,
-	Version          = 7,
+	Tree    = 6,
+	Version = 7,
 }
 
 @(rodata)
 PIN_FIELD_NAMES := [Pin_Field]string {
-	.None             = "",
-	.Address          = "address",
-	.Branch           = "branch",
-	.Commit           = "commit",
+	.None = "",
+	.Address = "address",
+	.Branch = "branch",
+	.Commit = "commit",
 	.Nix_Archive_Hash = "nix_archive_hash",
-	.Signature        = "signature",
-	.Tree             = "tree",
-	.Version          = "version",
+	.Signature = "signature",
+	.Tree = "tree",
+	.Version = "version",
 }
 
 // The fields that each pin holds. The others are present when the resolve
 // wrote them: branch when the input follows the default branch, version
 // for newest_tag, signature for a signed input, and nix_archive_hash on
 // the host tier only.
-PIN_FIELDS_REQUIRED :: bit_set[Pin_Field]{.Address, .Commit, .Tree}
+PIN_FIELDS_REQUIRED :: bit_set[Pin_Field] {.Address, .Commit, .Tree}
 
 // One pin: one input of a lexicon at one exact state. A text field is its
 // bytes up to its length; an absent optional text has the length 0.
 Pin :: struct {
-	name:                    [NAME_BYTES_MOST]u8,
-	name_length:             u8,
-	address:                 [ADDRESS_BYTES_MOST]u8,
-	address_length:          u16,
-	branch:                  [REFERENCE_BYTES_MOST]u8,
-	branch_length:           u8,
-	commit:                  [COMMIT_LENGTH]u8,
+	name:        [NAME_BYTES_MOST]u8,
+	name_length: u8,
+	address:     [ADDRESS_BYTES_MOST]u8,
+	address_length: u16,
+	branch:         [REFERENCE_BYTES_MOST]u8,
+	branch_length:  u8,
+	commit:         [COMMIT_LENGTH]u8,
 	nix_archive_hash:        [NIX_ARCHIVE_HASH_LENGTH]u8,
 	nix_archive_hash_length: u8,
-	signature:               Maybe(blake3.Hash),
-	tree:                    blake3.Hash,
-	version:                 [REFERENCE_BYTES_MOST]u8,
-	version_length:          u8,
+	signature: Maybe(blake3.Hash),
+	tree:      blake3.Hash,
+	version:   [REFERENCE_BYTES_MOST]u8,
+	version_length: u8,
 }
 
 // Why a pins.lex, or the pins that a writer takes, are refused.
 Pins_Refusal :: enum u8 {
-	None                       = 0,
-	Output_Not_Read            = 1, // The bytes are not a canonical output of an evaluation.
-	Evaluation_Refused         = 2, // The evaluation refused the text: the problem has its place.
-	Not_A_Record               = 3,
-	Too_Many_Pins              = 4,
-	Name_Not_Valid             = 5,
-	Name_Twice                 = 6,
-	Pin_Not_A_Record           = 7,
-	Field_Unknown              = 8,
-	Field_Missing              = 9,
-	Field_Wrong_Kind           = 10,
-	Text_Not_Literal           = 11,
-	Text_Too_Long              = 12,
-	Address_Not_Valid          = 13,
-	Commit_Not_Valid           = 14,
+	None = 0,
+	Output_Not_Read    = 1, // The bytes are not a canonical output of an evaluation.
+	Evaluation_Refused = 2, // The evaluation refused the text: the problem has its place.
+	Not_A_Record       = 3,
+	Too_Many_Pins      = 4,
+	Name_Not_Valid     = 5,
+	Name_Twice         = 6,
+	Pin_Not_A_Record   = 7,
+	Field_Unknown      = 8,
+	Field_Missing      = 9,
+	Field_Wrong_Kind   = 10,
+	Text_Not_Literal   = 11,
+	Text_Too_Long      = 12,
+	Address_Not_Valid  = 13,
+	Commit_Not_Valid   = 14,
 	Nix_Archive_Hash_Not_Valid = 15,
-	Hash_Zero                  = 16,
-	Buffer_Too_Small           = 17,
-	Text_Empty                 = 18,
+	Hash_Zero        = 16,
+	Buffer_Too_Small = 17,
+	Text_Empty       = 18,
 }
 
 // A refusal with the pin and the field that it names. An evaluation that
@@ -163,9 +163,9 @@ Pins_Refusal :: enum u8 {
 // detail; the other refusals name the pin and the field, as the canonical
 // output of a value holds no place.
 Pins_Problem :: struct {
-	refusal:      Pins_Refusal,
-	pin:          string,
-	field:        string,
+	refusal: Pins_Refusal,
+	pin:     string,
+	field:   string,
 	failure_kind: declaration_eval.Failure_Kind,
 	line:         u32,
 	column:       u32,
@@ -208,17 +208,20 @@ name_valid :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 || len(name) > NAME_BYTES_MOST || name[0] < 'a' || name[0] > 'z' {
 		return false
 	}
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		character := name[index]
 		if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '_') {
 			return false
 		}
 	}
+
 	for word in WORDS_OF_LEX {
 		if name == word {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -226,15 +229,17 @@ name_valid :: proc "contextless" (name: string) -> bool {
 // with no escape and no interpolation: UTF-8 with no control character, no
 // quote, no backslash and no $.
 literal_text_valid :: proc "contextless" (text: string) -> bool {
-	if !text_encoding.text_valid(transmute([]u8)text) {
+	if !text_encoding.text_valid(transmute([]u8) text) {
 		return false
 	}
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		character := text[index]
 		if character == '"' || character == '\\' || character == '$' {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -246,11 +251,13 @@ address_valid :: proc "contextless" (address: string) -> bool {
 	if address[len(ADDRESS_PREFIX)] == '/' || !literal_text_valid(address) {
 		return false
 	}
-	for index in 0 ..< len(address) {
+
+	for index in 0..<len(address) {
 		if address[index] == ' ' {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -258,12 +265,14 @@ commit_valid :: proc "contextless" (commit: string) -> bool {
 	if len(commit) != COMMIT_LENGTH {
 		return false
 	}
-	for index in 0 ..< len(commit) {
+
+	for index in 0..<len(commit) {
 		character := commit[index]
 		if !(character >= '0' && character <= '9' || character >= 'a' && character <= 'f') {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -276,33 +285,38 @@ nix_archive_hash_valid :: proc "contextless" (text: string) -> bool {
 	if digits[len(digits) - 1] != '=' {
 		return false
 	}
-	for index in 0 ..< len(digits) - 1 {
+
+	for index in 0..<len(digits) - 1 {
 		character := digits[index]
 		if !(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character >= '0' && character <= '9' || character == '+' || character == '/') {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private)
 hash_zero :: proc "contextless" (hash: blake3.Hash) -> bool {
 	accumulated: u8
+
 	for value in hash {
 		accumulated |= value
 	}
+
 	return accumulated == 0
 }
 
 @(private)
 text_compare :: proc "contextless" (left, right: string) -> int {
-	for index in 0 ..< min(len(left), len(right)) {
+	for index in 0..<min(len(left), len(right)) {
 		if left[index] != right[index] {
-			return left[index] < right[index] ? -1 : 1
+			return left[index] < right[index] ? - 1: 1
 		}
 	}
+
 	if len(left) != len(right) {
-		return len(left) < len(right) ? -1 : 1
+		return len(left) < len(right) ? - 1: 1
 	}
 	return 0
 }
@@ -315,6 +329,7 @@ pin_field_of_name :: proc "contextless" (name: string) -> (field: Pin_Field, ok:
 			return member, true
 		}
 	}
+
 	return .None, false
 }
 
@@ -357,7 +372,7 @@ pins_read :: proc "contextless" (output: []u8, pins: []Pin) -> (count: int, prob
 	if validate_refusal != .None {
 		return 0, {refusal = .Output_Not_Read}
 	}
-	reader := declaration_eval.Output_Reader{bytes = output, offset = declaration_eval.OUTPUT_HEADER_BYTES}
+	reader := declaration_eval.Output_Reader {bytes = output, offset = declaration_eval.OUTPUT_HEADER_BYTES}
 	switch header.status {
 	case .Refused:
 		detail, _ := declaration_eval.output_read_string(&reader)
@@ -380,7 +395,8 @@ pins_read :: proc "contextless" (output: []u8, pins: []Pin) -> (count: int, prob
 	if u64(pin_count) > u64(len(pins)) || pin_count > PINS_MOST {
 		return 0, {refusal = .Too_Many_Pins}
 	}
-	for index in 0 ..< int(pin_count) {
+
+	for index in 0..<int(pin_count) {
 		name, name_refusal := declaration_eval.output_read_string(&reader)
 		if name_refusal != .None {
 			return 0, {refusal = .Output_Not_Read}
@@ -396,6 +412,7 @@ pins_read :: proc "contextless" (output: []u8, pins: []Pin) -> (count: int, prob
 			return 0, problem
 		}
 	}
+
 	return int(pin_count), {}
 }
 
@@ -413,7 +430,8 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 		return {refusal = .Output_Not_Read, pin = name}
 	}
 	seen: bit_set[Pin_Field]
-	for _ in 0 ..< field_count {
+
+	for _ in 0..<field_count {
 		field_name, field_name_refusal := declaration_eval.output_read_string(reader)
 		if field_name_refusal != .None {
 			return {refusal = .Output_Not_Read, pin = name}
@@ -463,11 +481,13 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 			}
 		}
 	}
+
 	for field_name, member in PIN_FIELD_NAMES {
 		if member in PIN_FIELDS_REQUIRED && member not_in seen {
 			return {refusal = .Field_Missing, pin = name, field = field_name}
 		}
 	}
+
 	return {}
 }
 
@@ -522,32 +542,38 @@ pins_sorted_check :: proc "contextless" (pins: []Pin, order: ^[PINS_MOST]int) ->
 	if len(pins) > PINS_MOST {
 		return {refusal = .Too_Many_Pins}
 	}
-	for index in 0 ..< len(pins) {
+
+	for index in 0..<len(pins) {
 		if refusal, field := pin_check(&pins[index]); refusal != .None {
 			name := pin_name(&pins[index]) if int(pins[index].name_length) <= NAME_BYTES_MOST else ""
 			return {refusal = refusal, pin = name, field = field}
 		}
 		order[index] = index
 	}
-	for index in 1 ..< len(pins) {
-		key := order[index]
+
+	for index in 1..<len(pins) {
+		key   := order[index]
 		place := index - 1
+
 		for place >= 0 && text_compare(pin_name(&pins[order[place]]), pin_name(&pins[key])) > 0 {
 			order[place + 1] = order[place]
 			place -= 1
 		}
+
 		order[place + 1] = key
 	}
-	for index in 1 ..< len(pins) {
+
+	for index in 1..<len(pins) {
 		if pin_name(&pins[order[index - 1]]) == pin_name(&pins[order[index]]) {
 			return {refusal = .Name_Twice, pin = pin_name(&pins[order[index]])}
 		}
 	}
+
 	return {}
 }
 
 @(rodata, private = "file")
-LOWER_HEXADECIMAL_DIGITS := [16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
+LOWER_HEXADECIMAL_DIGITS := [16]u8 {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
 
 // A writer of text that counts the bytes that it needs, and writes them
 // only where the output holds them.
@@ -569,6 +595,7 @@ text_put :: proc "contextless" (writer: ^Text_Writer, text: string) {
 text_put_hash :: proc "contextless" (writer: ^Text_Writer, hash: blake3.Hash) {
 	text_put(writer, "blake3:")
 	pair: [2]u8
+
 	for value in hash {
 		pair[0] = LOWER_HEXADECIMAL_DIGITS[value >> 4]
 		pair[1] = LOWER_HEXADECIMAL_DIGITS[value & 0x0F]
@@ -588,7 +615,8 @@ text_put_field :: proc "contextless" (writer: ^Text_Writer, field: Pin_Field, va
 @(private = "file")
 pins_text_put :: proc "contextless" (writer: ^Text_Writer, pins: []Pin, order: ^[PINS_MOST]int) {
 	text_put(writer, "{\n")
-	for position in 0 ..< len(pins) {
+
+	for position in 0..<len(pins) {
 		pin := &pins[order[position]]
 		text_put(writer, "  ")
 		text_put(writer, pin_name(pin))
@@ -614,6 +642,7 @@ pins_text_put :: proc "contextless" (writer: ^Text_Writer, pins: []Pin, order: ^
 		}
 		text_put(writer, "  },\n")
 	}
+
 	text_put(writer, "}\n")
 }
 
@@ -636,12 +665,12 @@ pins_write_text :: proc "contextless" (pins: []Pin, output: []u8) -> (written: i
 		copy(output, EMPTY)
 		return len(EMPTY), {}
 	}
-	counter := Text_Writer{}
+	counter := Text_Writer {}
 	pins_text_put(&counter, pins, &order)
 	if counter.written > len(output) {
 		return 0, {refusal = .Buffer_Too_Small}
 	}
-	writer := Text_Writer{output = output}
+	writer := Text_Writer {output = output}
 	pins_text_put(&writer, pins, &order)
 	return writer.written, {}
 }
@@ -658,7 +687,8 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 	writer := declaration_eval.output_writer_start(output, {status = .Ok, failure_kind = .None})
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	declaration_eval.output_write_u32(&writer, u32(len(pins)))
-	for position in 0 ..< len(pins) {
+
+	for position in 0..<len(pins) {
 		pin := &pins[order[position]]
 		declaration_eval.output_write_string(&writer, pin_name(pin))
 		present := PIN_FIELDS_REQUIRED
@@ -676,6 +706,7 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 		}
 		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 		declaration_eval.output_write_u32(&writer, u32(card(present)))
+
 		for field in Pin_Field {
 			if field not_in present {
 				continue
@@ -700,6 +731,7 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 			}
 		}
 	}
+
 	if writer.overflow {
 		return 0, {refusal = .Buffer_Too_Small}
 	}

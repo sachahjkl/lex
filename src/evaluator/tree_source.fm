@@ -40,9 +40,10 @@ tree_node_load :: proc "contextless" (loader: Declaration_Loader, hash: blake3.H
 @(private)
 tree_entry_find :: proc "contextless" (loader: Declaration_Loader, tree: blake3.Hash, name: string) -> (result: Tree_Path_Entry) {
 	current := tree
+
 	// A folder has at most PART_LEVEL_LIMIT levels of parts above its
 	// nodes of entries.
-	for _ in 0 ..= tree_hash.PART_LEVEL_LIMIT {
+	for _ in 0..=tree_hash.PART_LEVEL_LIMIT {
 		node, found := tree_node_load(loader, current)
 		if !found {
 			return {lookup = .Tree_Absent, absent = current}
@@ -56,7 +57,8 @@ tree_entry_find :: proc "contextless" (loader: Declaration_Loader, tree: blake3.
 			continue
 		}
 		offset := tree_hash.HEADER_SIZE
-		for _ in 0 ..< tree_hash.tree_entry_count(node) {
+
+		for _ in 0..<tree_hash.tree_entry_count(node) {
 			entry, next, ok := tree_hash.tree_entry_next(node, offset)
 			if !ok {
 				return {lookup = .Tree_Absent, absent = current}
@@ -66,8 +68,10 @@ tree_entry_find :: proc "contextless" (loader: Declaration_Loader, tree: blake3.
 			}
 			offset = next
 		}
+
 		return {lookup = .File_Absent}
 	}
+
 	return {lookup = .File_Absent}
 }
 
@@ -77,8 +81,9 @@ tree_path_find :: proc "contextless" (loader: Declaration_Loader, tree: blake3.H
 		return {lookup = .File_Absent}
 	}
 	current := tree
-	start := 0
-	for index in 0 ..= len(path) {
+	start   := 0
+
+	for index in 0..=len(path) {
 		if index < len(path) && path[index] != '/' {
 			continue
 		}
@@ -97,8 +102,9 @@ tree_path_find :: proc "contextless" (loader: Declaration_Loader, tree: blake3.H
 			return {lookup = .File_Absent}
 		}
 		current = result.hash
-		start = index + 1
+		start   = index + 1
 	}
+
 	return result
 }
 
@@ -129,9 +135,10 @@ tree_names_visit :: proc "contextless" (loader: Declaration_Loader, tree: blake3
 	if !found {
 		return .Tree_Absent, tree
 	}
-	parts := tree_hash.tree_holds_parts(node)
+	parts  := tree_hash.tree_holds_parts(node)
 	offset := tree_hash.HEADER_SIZE
-	for _ in 0 ..< tree_hash.tree_entry_count(node) {
+
+	for _ in 0..<tree_hash.tree_entry_count(node) {
 		entry, next, ok := tree_hash.tree_entry_next(node, offset)
 		if !ok {
 			return .Tree_Absent, tree
@@ -146,5 +153,6 @@ tree_names_visit :: proc "contextless" (loader: Declaration_Loader, tree: blake3
 		}
 		offset = next
 	}
+
 	return .Found, {}
 }

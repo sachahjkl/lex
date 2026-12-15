@@ -15,13 +15,15 @@ text_valid_sixteen_bytes_at_a_time :: proc "contextless" (bytes: []u8) -> bool #
 
 	count := len(bytes)
 	place := 0
-	for ; place + 8 <= count; place += 8 {
+
+	for; place + 8 <= count; place += 8 {
 		w := intrinsics.unaligned_load((^u64)(&bytes[place]))
 		if ((w | (w + ONES) | ~((w | HIGH) - SPACES)) & HIGH) != 0 {
 			return text_valid_byte_by_byte(bytes[place:])
 		}
 	}
-	for ; place < count; place += 1 {
+
+	for; place < count; place += 1 {
 		b := bytes[place]
 		if b < 0x20 || b >= 0x7F {
 			if b < 0x80 {
@@ -30,5 +32,6 @@ text_valid_sixteen_bytes_at_a_time :: proc "contextless" (bytes: []u8) -> bool #
 			return text_valid_byte_by_byte(bytes[place:])
 		}
 	}
+
 	return true
 }

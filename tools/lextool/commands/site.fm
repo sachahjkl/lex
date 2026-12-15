@@ -13,13 +13,13 @@
 #import "lex:driver"
 #import "lex:language"
 
-SITE_SOURCE         :: "site"
-SITE_OUTPUT         :: "build/site"
-SITE_DOMAIN         :: "lex.modus.systems"
+SITE_SOURCE :: "site"
+SITE_OUTPUT :: "build/site"
+SITE_DOMAIN :: "lex.modus.systems"
 SITE_CANONICAL_BASE :: "https://lex.modus.systems"
-GITHUB_REPO         :: "https://github.com/sachahjkl/lex"
+GITHUB_REPO :: "https://github.com/sachahjkl/lex"
 
-SITE_SHARED :: [3]string{"docs/logo.svg", "docs/favicon.svg", "docs/wordmark.svg"}
+SITE_SHARED :: [3]string {"docs/logo.svg", "docs/favicon.svg", "docs/wordmark.svg"}
 
 Page_Heading :: struct {
 	level: int,
@@ -98,29 +98,31 @@ site :: proc(arena: ^memory.Arena) -> bool {
 
 	// 1. Copy static assets and shared logo/wordmark SVGs, plus CNAME.
 	if !site_copy_assets(arena, SITE_SOURCE, SITE_OUTPUT) do return false
+
 	for p in SITE_SHARED {
 		dst := path.join(SITE_OUTPUT, path.base_name(p), allocator = alloc)
 		if len(dst) == 0 do return false
 		if !copy_raw(arena, p, dst) do return false
 	}
+
 	cname_path := path.join(SITE_OUTPUT, "CNAME", allocator = alloc)
 	if len(cname_path) == 0 do return false
-	if os.write_entire_file(cname_path, transmute([]u8)string(SITE_DOMAIN + "\n")) != .None {
+	if os.write_entire_file(cname_path, transmute([]u8) string(SITE_DOMAIN + "\n")) != .None {
 		write_stderr("lextool: cannot write CNAME\n")
 		return false
 	}
 
 	// 2. Read, cross-link prose, and syntax-highlight all pages.
-	home_src, ok0 := site_read_source_page(arena, "site/index.html", "index.html", false)
-	lang_src, ok1 := site_read_source_page(arena, "site/language/index.html", "language/index.html", true)
-	std_src, ok2 := site_read_source_page(arena, "site/stdlib/index.html", "stdlib/index.html", true)
-	decl_src, ok3 := site_read_source_page(arena, "site/declarations/index.html", "declarations/index.html", true)
-	tools_src, ok4 := site_read_source_page(arena, "site/tools/index.html", "tools/index.html", true)
-	cli_src, ok5 := site_read_source_page(arena, "site/cli/index.html", "cli/index.html", true)
+	home_src, ok0    := site_read_source_page(arena, "site/index.html", "index.html", false)
+	lang_src, ok1    := site_read_source_page(arena, "site/language/index.html", "language/index.html", true)
+	std_src, ok2     := site_read_source_page(arena, "site/stdlib/index.html", "stdlib/index.html", true)
+	decl_src, ok3    := site_read_source_page(arena, "site/declarations/index.html", "declarations/index.html", true)
+	tools_src, ok4   := site_read_source_page(arena, "site/tools/index.html", "tools/index.html", true)
+	cli_src, ok5     := site_read_source_page(arena, "site/cli/index.html", "cli/index.html", true)
 	sources_src, ok6 := site_read_source_page(arena, "site/sources.html", "sources.html", true)
 	if !ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 do return false
 
-	nav_sections := [6]Site_Nav_Section{
+	nav_sections := [6]Site_Nav_Section {
 		{"Language Reference", "language/index.html", lang_src.headings},
 		{"Standard Library & Units", "stdlib/index.html", std_src.headings},
 		{"Declarations & Metadata", "declarations/index.html", decl_src.headings},
@@ -129,8 +131,8 @@ site :: proc(arena: ^memory.Arena) -> bool {
 		{"Sources & Credits", "sources.html", sources_src.headings},
 	}
 
-	root_crumb := [1]Site_Crumb{{title = "Lex", path = "index.html"}}
-	pages := [7]Site_Page_Spec{
+	root_crumb := [1]Site_Crumb {{title = "Lex", path = "index.html"}}
+	pages := [7]Site_Page_Spec {
 		{
 			path        = "index.html",
 			title       = home_src.title,
@@ -220,6 +222,7 @@ site :: proc(arena: ^memory.Arena) -> bool {
 
 	// 3. Write all framed HTML pages.
 	commit_sha := site_read_git_commit(arena)
+
 	for spec in pages {
 		rendered := site_render_framed_page(arena, spec, nav_sections[:], commit_sha)
 		out_path := path.join(SITE_OUTPUT, spec.path, allocator = alloc)
@@ -228,47 +231,51 @@ site :: proc(arena: ^memory.Arena) -> bool {
 			write_stderr("lextool: cannot create page directory\n")
 			return false
 		}
-		if os.write_entire_file(out_path, transmute([]u8)rendered) != .None {
+		if os.write_entire_file(out_path, transmute([]u8) rendered) != .None {
 			write_stderr_fmt("lextool: cannot write {}\n", out_path)
 			return false
 		}
 	}
+
 	if !site_write_crawler_files(arena, pages[:]) do return false
 
 	// 4. Write search-index.json.
 	search_entries := collections.array_make(Site_Search_Entry, 0, alloc)
-	_ = collections.append(&search_entries, Site_Search_Entry{
-		label   = "SKILL.md (For agents)",
-		name    = "SKILL.md",
-		section = "agents",
-		kind    = "skill",
-		doc     = "Evaluator-verified Lex language, stdlib, units, and CLI guide for AI coding agents.",
-		path    = "SKILL.md",
-	})
+	_ = collections.append(&search_entries, Site_Search_Entry {
+			label   = "SKILL.md (For agents)",
+			name    = "SKILL.md",
+			section = "agents",
+			kind    = "skill",
+			doc     = "Evaluator-verified Lex language, stdlib, units, and CLI guide for AI coding agents.",
+			path    = "SKILL.md",
+		})
+
 	for ns in nav_sections {
 		clean_path := ns.path[:len(ns.path) - len("index.html")] if strings.has_suffix(ns.path, "/index.html") else ns.path
-		_ = collections.append(&search_entries, Site_Search_Entry{
-			label   = ns.title,
-			name    = ns.title,
-			section = clean_path,
-			kind    = "page",
-			path    = clean_path,
-		})
+		_ = collections.append(&search_entries, Site_Search_Entry {
+				label   = ns.title,
+				name    = ns.title,
+				section = clean_path,
+				kind    = "page",
+				path    = clean_path,
+			})
+
 		for h in ns.headings {
 			if h.level == 2 {
 				lbl := format.to_string("{}: {}", ns.title, h.title, allocator = alloc)
-				hp := format.to_string("{}#{}", clean_path, h.id, allocator = alloc)
-				_ = collections.append(&search_entries, Site_Search_Entry{
-					label   = lbl,
-					name    = h.title,
-					section = clean_path,
-					kind    = "section",
-					path    = hp,
-				})
+				hp  := format.to_string("{}#{}", clean_path, h.id, allocator = alloc)
+				_ = collections.append(&search_entries, Site_Search_Entry {
+						label   = lbl,
+						name    = h.title,
+						section = clean_path,
+						kind    = "section",
+						path    = hp,
+					})
 			}
 		}
 	}
-	builtins := [26]Builtin_Doc{
+
+	builtins := [26]Builtin_Doc {
 		{"map", "map(list, fn)", "Apply function to each list element.", "fn-map"},
 		{"filter", "filter(list, pred)", "Keep list elements matching predicate.", "fn-filter"},
 		{"fold", "fold(list, init, fn)", "Iterative left fold in O(1) stack space.", "fn-fold"},
@@ -296,23 +303,24 @@ site :: proc(arena: ^memory.Arena) -> bool {
 		{"assert", "assert(cond, msg, value)", "Refuse with Assertion_Failed when cond is false.", "fn-assert"},
 		{"trace", "trace(msg, value)", "Record a bounded trace message without ambient I/O.", "fn-trace"},
 	}
+
 	for bi in builtins {
 		hp := format.to_string("stdlib/#{}", bi.anchor, allocator = alloc)
-		_ = collections.append(&search_entries, Site_Search_Entry{
-			label     = bi.name,
-			name      = bi.name,
-			section   = "stdlib",
-			kind      = "builtin",
-			signature = bi.sig,
-			doc       = bi.doc,
-			path      = hp,
-		})
+		_ = collections.append(&search_entries, Site_Search_Entry {
+				label     = bi.name,
+				name      = bi.name,
+				section   = "stdlib",
+				kind      = "builtin",
+				signature = bi.sig,
+				doc       = bi.doc,
+				path      = hp,
+			})
 	}
 
 	search_json := encode_search_index_json(arena, collections.to_slice(&search_entries))
 	search_path := path.join(SITE_OUTPUT, "search-index.json", allocator = alloc)
 	if len(search_path) == 0 do return false
-	if os.write_entire_file(search_path, transmute([]u8)search_json) != .None {
+	if os.write_entire_file(search_path, transmute([]u8) search_json) != .None {
 		write_stderr("lextool: cannot write search-index.json\n")
 		return false
 	}
@@ -329,7 +337,8 @@ site :: proc(arena: ^memory.Arena) -> bool {
 @(private = "file")
 encode_search_index_json :: proc(arena: ^memory.Arena, entries: []Site_Search_Entry) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = strings.builder_write_byte(&b, '[')
+	_  = strings.builder_write_byte(&b, '[')
+
 	for entry, idx in entries {
 		if idx > 0 {
 			_ = strings.builder_write_byte(&b, ',')
@@ -350,6 +359,7 @@ encode_search_index_json :: proc(arena: ^memory.Arena, entries: []Site_Search_En
 		driver.json_string_write(&b, entry.path)
 		_ = strings.builder_write_byte(&b, '}')
 	}
+
 	_ = strings.builder_write_byte(&b, ']')
 	return strings.to_string(&b)
 }
@@ -358,6 +368,7 @@ encode_search_index_json :: proc(arena: ^memory.Arena, entries: []Site_Search_En
 
 html_escape :: proc(arena: ^memory.Arena, text: string) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for i := 0; i < len(text); i += 1 {
 		switch text[i] {
 		case '&':
@@ -372,14 +383,15 @@ html_escape :: proc(arena: ^memory.Arena, text: string) -> string {
 			_ = strings.builder_write_byte(&b, text[i])
 		}
 	}
+
 	return strings.to_string(&b)
 }
 
 html_unescape :: proc(arena: ^memory.Arena, text: string) -> string {
 	s := replace_all(arena, text, "&lt;", "<")
-	s = replace_all(arena, s, "&gt;", ">")
-	s = replace_all(arena, s, "&quot;", "\"")
-	s = replace_all(arena, s, "&amp;", "&")
+	s  = replace_all(arena, s, "&gt;", ">")
+	s  = replace_all(arena, s, "&quot;", "\"")
+	s  = replace_all(arena, s, "&amp;", "&")
 	return s
 }
 
@@ -387,7 +399,7 @@ html_extract_tag :: proc "contextless" (text: string, open: string, close: strin
 	s := strings.index_string(text, open)
 	if s < 0 do return ""
 	start := s + len(open)
-	e := strings.index_string(text[start:], close)
+	e     := strings.index_string(text[start:], close)
 	if e < 0 do return ""
 	return strings.trim_space(text[start:start + e])
 }
@@ -397,14 +409,15 @@ html_extract_meta_desc :: proc(arena: ^memory.Arena, text: string) -> string {
 	s := strings.index_string(text, needle)
 	if s < 0 do return ""
 	start := s + len(needle)
-	e := strings.index_byte(text[start:], '"')
+	e     := strings.index_byte(text[start:], '"')
 	if e < 0 do return ""
 	return html_unescape(arena, text[start:start + e])
 }
 
 html_strip_tags :: proc(arena: ^memory.Arena, text: string) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b      := strings.builder_make(0, memory.arena_allocator(arena))
 	in_tag := false
+
 	for i := 0; i < len(text); i += 1 {
 		c := text[i]
 		if c == '<' {
@@ -415,6 +428,7 @@ html_strip_tags :: proc(arena: ^memory.Arena, text: string) -> string {
 			_ = strings.builder_write_byte(&b, c)
 		}
 	}
+
 	return html_unescape(arena, strings.trim_space(strings.to_string(&b)))
 }
 
@@ -465,10 +479,10 @@ lex_is_unit :: proc "contextless" (w: string) -> bool {
 lex_is_builtin :: proc "contextless" (w: string) -> bool {
 	switch w {
 	case "map", "filter", "fold", "zip", "len", "at", "slice", "any", "all",
-	     "flat_map", "unique", "sort_by", "fields", "values", "has", "extend",
-	     "merge_deep", "from_entries", "split", "join_text", "starts_with",
-	     "ends_with", "contains", "replace_text", "assert", "trace", "described",
-	     "lexicon", "plan", "recipe", "module", "here", "import", "declaration", "store":
+		"flat_map", "unique", "sort_by", "fields", "values", "has", "extend",
+		"merge_deep", "from_entries", "split", "join_text", "starts_with",
+		"ends_with", "contains", "replace_text", "assert", "trace", "described",
+		"lexicon", "plan", "recipe", "module", "here", "import", "declaration", "store":
 		return true
 	}
 	return false
@@ -476,47 +490,47 @@ lex_is_builtin :: proc "contextless" (w: string) -> bool {
 
 lex_stdlib_anchor :: proc "contextless" (w: string) -> string {
 	switch w {
-	case "map":          return "fn-map"
-	case "filter":       return "fn-filter"
-	case "fold":         return "fn-fold"
-	case "zip":          return "fn-zip"
-	case "len":          return "fn-len"
-	case "at":           return "fn-at"
-	case "slice":        return "fn-slice"
-	case "any":          return "fn-any"
-	case "all":          return "fn-all"
-	case "flat_map":     return "fn-flat_map"
-	case "unique":       return "fn-unique"
-	case "sort_by":      return "fn-sort_by"
-	case "fields":       return "fn-fields"
-	case "values":       return "fn-values"
-	case "has":          return "fn-has"
-	case "extend":       return "fn-extend"
-	case "merge_deep":   return "fn-merge_deep"
+	case "map": return "fn-map"
+	case "filter": return "fn-filter"
+	case "fold": return "fn-fold"
+	case "zip": return "fn-zip"
+	case "len": return "fn-len"
+	case "at": return "fn-at"
+	case "slice": return "fn-slice"
+	case "any": return "fn-any"
+	case "all": return "fn-all"
+	case "flat_map": return "fn-flat_map"
+	case "unique": return "fn-unique"
+	case "sort_by": return "fn-sort_by"
+	case "fields": return "fn-fields"
+	case "values": return "fn-values"
+	case "has": return "fn-has"
+	case "extend": return "fn-extend"
+	case "merge_deep": return "fn-merge_deep"
 	case "from_entries": return "fn-from_entries"
-	case "split":        return "fn-split"
-	case "join_text":    return "fn-join_text"
-	case "starts_with":  return "fn-starts_with"
-	case "ends_with":    return "fn-ends_with"
-	case "contains":     return "fn-contains"
+	case "split": return "fn-split"
+	case "join_text": return "fn-join_text"
+	case "starts_with": return "fn-starts_with"
+	case "ends_with": return "fn-ends_with"
+	case "contains": return "fn-contains"
 	case "replace_text": return "fn-replace_text"
-	case "assert":       return "fn-assert"
-	case "trace":        return "fn-trace"
+	case "assert": return "fn-assert"
+	case "trace": return "fn-trace"
 	}
 	return ""
 }
 
 lex_decl_anchor :: proc "contextless" (w: string) -> string {
 	switch w {
-	case "lexicon":        return "decl-lexicon"
-	case "plan":           return "decl-plan"
-	case "described":      return "decl-described"
-	case "module":         return "decl-module"
-	case "here":           return "decl-here"
-	case "import":         return "decl-import"
-	case "declaration":    return "decl-declaration"
-	case "recipe":         return "decl-recipe"
-	case "store":          return "decl-store"
+	case "lexicon": return "decl-lexicon"
+	case "plan": return "decl-plan"
+	case "described": return "decl-described"
+	case "module": return "decl-module"
+	case "here": return "decl-here"
+	case "import": return "decl-import"
+	case "declaration": return "decl-declaration"
+	case "recipe": return "decl-recipe"
+	case "store": return "decl-store"
 	case "github", "git", "archive", "github_release":
 		return "decl-inputs"
 	}
@@ -525,14 +539,14 @@ lex_decl_anchor :: proc "contextless" (w: string) -> string {
 
 lex_kind_anchor :: proc "contextless" (w: string) -> string {
 	switch w {
-	case "Integer":  return "kind-integer"
-	case "Boolean":  return "kind-boolean"
-	case "Text":     return "kind-text"
-	case "Hash":     return "kind-hash"
-	case "Member":   return "kind-member"
+	case "Integer": return "kind-integer"
+	case "Boolean": return "kind-boolean"
+	case "Text": return "kind-text"
+	case "Hash": return "kind-hash"
+	case "Member": return "kind-member"
 	case "Flag_Set": return "kind-flag-set"
-	case "Record":   return "kind-record"
-	case "List":     return "kind-list"
+	case "Record": return "kind-record"
+	case "List": return "kind-list"
 	case "Function": return "kind-function"
 	}
 	return ""
@@ -570,14 +584,15 @@ lex_token_href :: proc(arena: ^memory.Arena, from_page: string, raw: string, is_
 lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: string = "") -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
 	seen_hints := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
-	pos := 0
+	pos        := 0
 	prev_was_number := false
+
 	for pos < len(source) {
 		if source[pos] == ' ' || source[pos] == '\t' || source[pos] == '\n' || source[pos] == '\r' {
 			if source[pos] == '\n' {
 				prev_was_number = false
 			}
-			_ = strings.builder_write_byte(&b, source[pos])
+			_    = strings.builder_write_byte(&b, source[pos])
 			pos += 1
 			continue
 		}
@@ -586,7 +601,7 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: st
 			_, _ = strings.builder_write_string(&b, "<span class=\"tok-cm\">")
 			_, _ = strings.builder_write_string(&b, html_escape(arena, source[pos:end]))
 			_, _ = strings.builder_write_string(&b, "</span>")
-			pos = end
+			pos  = end
 			prev_was_number = false
 			continue
 		}
@@ -605,16 +620,16 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: st
 			a := source[tok.start]
 			c := source[tok_end]
 			if (a == '|' && (c == '>' || c == '|')) ||
-			   (a == '=' && c == '>') ||
-			   (a == '?' && c == '?') ||
-			   (a == '+' && c == '+') ||
-			   ((a == '<' || a == '>' || a == '!') && c == '=') ||
-			   (a == '&' && c == '&') {
+			(a == '=' && c == '>') ||
+			(a == '?' && c == '?') ||
+			(a == '+' && c == '+') ||
+			((a == '<' || a == '>' || a == '!') && c == '=') ||
+			(a == '&' && c == '&') {
 				tok_end += 1
 			}
 		}
-		raw := source[tok.start:tok_end]
-		cls := ""
+		raw         := source[tok.start:tok_end]
+		cls         := ""
 		is_unit_tok := false
 		switch tok.kind {
 		case .Number, .Text, .Hash:
@@ -631,7 +646,7 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: st
 			if lex_is_keyword(raw) {
 				cls = "tok-kw"
 			} else if prev_was_number && lex_is_unit(raw) {
-				cls = "tok-ty"
+				cls         = "tok-ty"
 				is_unit_tok = true
 			} else if lex_is_builtin(raw) {
 				cls = "tok-fn"
@@ -646,7 +661,7 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: st
 			if len(h) != 0 {
 				already, has := collections.map_get(&seen_hints, raw)
 				if !has || !already {
-					_ = collections.map_set(&seen_hints, raw, true)
+					_    = collections.map_set(&seen_hints, raw, true)
 					hint = h
 				}
 			}
@@ -660,13 +675,13 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: st
 			_, _ = strings.builder_write_string(&b, cls)
 			_, _ = strings.builder_write_string(&b, "\" href=\"")
 			_, _ = strings.builder_write_string(&b, html_escape(arena, href))
-			_ = strings.builder_write_byte(&b, '"')
+			_    = strings.builder_write_byte(&b, '"')
 			if len(hint) != 0 {
 				_, _ = strings.builder_write_string(&b, " data-hint=\"")
 				_, _ = strings.builder_write_string(&b, html_escape(arena, hint))
-				_ = strings.builder_write_byte(&b, '"')
+				_    = strings.builder_write_byte(&b, '"')
 			}
-			_ = strings.builder_write_byte(&b, '>')
+			_    = strings.builder_write_byte(&b, '>')
 			_, _ = strings.builder_write_string(&b, html_escape(arena, raw))
 			_, _ = strings.builder_write_string(&b, "</a>")
 		} else if len(cls) != 0 && len(hint) != 0 {
@@ -689,6 +704,7 @@ lex_highlight_source :: proc(arena: ^memory.Arena, source: string, from_page: st
 		prev_was_number = tok.kind == .Number
 		pos = tok_end
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -729,7 +745,7 @@ lex_prose_code_target :: proc "contextless" (code: string, from_page: string, cu
 	case "lex eval", "lex eval --json":
 		if from_page != "cli/index.html" do return "cli/index.html", "command-line-reference"
 	case "Unit_Mismatch", "Assertion_Failed", "Effect_Refused", "Hash_Not_Valid",
-	     "Set_Member_Twice", "No_Matching_Arm", "Cycle_Detected", "Division_By_Zero", "Overflow":
+		"Set_Member_Twice", "No_Matching_Arm", "Cycle_Detected", "Division_By_Zero", "Overflow":
 		if from_page != "language/index.html" do return "language/index.html", "resource-bounds-and-refusals"
 	}
 	return "", ""
@@ -738,12 +754,13 @@ lex_prose_code_target :: proc "contextless" (code: string, from_page: string, cu
 // Autolinks inline `<code>...</code>` references in doc prose while skipping
 // `<pre>`, existing `<a>` elements, headings, and self-defining table rows.
 site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: string) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b         := strings.builder_make(0, memory.arena_allocator(arena))
 	pre_depth := 0
-	a_depth := 0
+	a_depth   := 0
 	heading_depth := 0
-	cur_row_id := ""
+	cur_row_id    := ""
 	at := 0
+
 	for at < len(html) {
 		lt_rel := strings.index_byte(html[at:], '<')
 		if lt_rel < 0 {
@@ -752,7 +769,7 @@ site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: 
 		}
 		if lt_rel > 0 {
 			_, _ = strings.builder_write_string(&b, html[at:at + lt_rel])
-			at += lt_rel
+			at  += lt_rel
 		}
 		gt_rel := strings.index_byte(html[at:], '>')
 		if gt_rel < 0 {
@@ -783,7 +800,7 @@ site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: 
 
 		if tag == "<code>" && pre_depth == 0 && a_depth == 0 && heading_depth == 0 {
 			inner_start := at + len(tag)
-			close_rel := strings.index_string(html[inner_start:], "</code>")
+			close_rel   := strings.index_string(html[inner_start:], "</code>")
 			if close_rel >= 0 {
 				inner_raw := html[inner_start:inner_start + close_rel]
 				if !strings.contains(inner_raw, "<") {
@@ -791,12 +808,12 @@ site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: 
 					target_page, anchor := lex_prose_code_target(plain, from_page, cur_row_id)
 					if len(target_page) > 0 {
 						href := lex_relative_href(arena, from_page, target_page, anchor)
-						_, _ = strings.builder_write_string(&b, "<a class=\"doc-ref-link\" href=\"")
-						_, _ = strings.builder_write_string(&b, html_escape(arena, href))
-						_, _ = strings.builder_write_string(&b, "\"><code>")
-						_, _ = strings.builder_write_string(&b, inner_raw)
-						_, _ = strings.builder_write_string(&b, "</code></a>")
-						at = inner_start + close_rel + len("</code>")
+						_, _  = strings.builder_write_string(&b, "<a class=\"doc-ref-link\" href=\"")
+						_, _  = strings.builder_write_string(&b, html_escape(arena, href))
+						_, _  = strings.builder_write_string(&b, "\"><code>")
+						_, _  = strings.builder_write_string(&b, inner_raw)
+						_, _  = strings.builder_write_string(&b, "</code></a>")
+						at    = inner_start + close_rel + len("</code>")
 						continue
 					}
 				}
@@ -804,8 +821,9 @@ site_autolink_prose_code :: proc(arena: ^memory.Arena, html: string, from_page: 
 		}
 
 		_, _ = strings.builder_write_string(&b, tag)
-		at += gt_rel + 1
+		at  += gt_rel + 1
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -822,8 +840,9 @@ extract_attr_local :: proc(arena: ^memory.Arena, tag_attrs: string, attr_name: s
 }
 
 site_highlight_body :: proc(arena: ^memory.Arena, body: string, from_page: string = "") -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b  := strings.builder_make(0, memory.arena_allocator(arena))
 	at := 0
+
 	for at < len(body) {
 		rel := strings.index_string(body[at:], "<pre class=\"lex\"")
 		if rel < 0 {
@@ -831,30 +850,30 @@ site_highlight_body :: proc(arena: ^memory.Arena, body: string, from_page: strin
 			break
 		}
 		pre_start := at + rel
-		_, _ = strings.builder_write_string(&b, body[at:pre_start])
-		gt := strings.index_byte(body[pre_start:], '>')
+		_, _       = strings.builder_write_string(&b, body[at:pre_start])
+		gt        := strings.index_byte(body[pre_start:], '>')
 		if gt < 0 {
 			_, _ = strings.builder_write_string(&b, body[pre_start:])
 			break
 		}
-		attrs := body[pre_start:pre_start + gt]
+		attrs     := body[pre_start:pre_start + gt]
 		code_open := strings.index_string(body[pre_start + gt:], "<code>")
 		if code_open < 0 {
 			_, _ = strings.builder_write_string(&b, body[pre_start:pre_start + gt + 1])
-			at = pre_start + gt + 1
+			at   = pre_start + gt + 1
 			continue
 		}
-		code_start := pre_start + gt + code_open + len("<code>")
+		code_start   := pre_start + gt + code_open + len("<code>")
 		code_end_rel := strings.index_string(body[code_start:], "</code></pre>")
 		if code_end_rel < 0 {
 			_, _ = strings.builder_write_string(&b, body[pre_start:])
 			break
 		}
-		code := html_unescape(arena, body[code_start:code_start + code_end_rel])
+		code        := html_unescape(arena, body[code_start:code_start + code_end_rel])
 		highlighted := lex_highlight_source(arena, code, from_page)
-		_, _ = strings.builder_write_string(&b, "<pre class=\"lex\"><code>")
-		_, _ = strings.builder_write_string(&b, highlighted)
-		_, _ = strings.builder_write_string(&b, "</code></pre>")
+		_, _         = strings.builder_write_string(&b, "<pre class=\"lex\"><code>")
+		_, _         = strings.builder_write_string(&b, highlighted)
+		_, _         = strings.builder_write_string(&b, "</code></pre>")
 
 		inline_out := true
 		if inline_val, has_inline := extract_attr_local(arena, attrs, "data-inline-out"); has_inline && inline_val == "false" {
@@ -873,6 +892,7 @@ site_highlight_body :: proc(arena: ^memory.Arena, body: string, from_page: strin
 		}
 		at = code_start + code_end_rel + len("</code></pre>")
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -882,7 +902,7 @@ site_read_source_page :: proc(arena: ^memory.Arena, file_path: string, page_path
 		write_stderr_fmt("lextool: cannot read {}\n", file_path)
 		return {}, false
 	}
-	text := transmute(string)raw
+	text      := transmute(string) raw
 	page.title = html_unescape(arena, html_extract_tag(text, "<title>", "</title>"))
 	page.description = html_extract_meta_desc(arena, text)
 	body := html_extract_tag(text, "<main>", "</main>")
@@ -900,21 +920,23 @@ site_read_source_page :: proc(arena: ^memory.Arena, file_path: string, page_path
 }
 
 heading_slug :: proc(arena: ^memory.Arena, title: string, seen: ^collections.Map(string, int)) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b         := strings.builder_make(0, memory.arena_allocator(arena))
 	prev_dash := true
+
 	for i := 0; i < len(title); i += 1 {
 		c := title[i]
 		if c >= 'A' && c <= 'Z' {
-			_ = strings.builder_write_byte(&b, c + 32)
+			_         = strings.builder_write_byte(&b, c + 32)
 			prev_dash = false
 		} else if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-			_ = strings.builder_write_byte(&b, c)
+			_         = strings.builder_write_byte(&b, c)
 			prev_dash = false
 		} else if !prev_dash {
-			_ = strings.builder_write_byte(&b, '-')
+			_         = strings.builder_write_byte(&b, '-')
 			prev_dash = true
 		}
 	}
+
 	base := trim_right_byte(strings.to_string(&b), '-')
 	if len(base) == 0 {
 		base = "section"
@@ -930,31 +952,32 @@ heading_slug :: proc(arena: ^memory.Arena, title: string, seen: ^collections.Map
 
 site_process_headings :: proc(arena: ^memory.Arena, html: string) -> (rewritten: string, headings: []Page_Heading) {
 	alloc := memory.arena_allocator(arena)
-	b := strings.builder_make(0, alloc)
-	out := collections.array_make(Page_Heading, 0, alloc)
-	seen := collections.map_make(string, int, 0, alloc)
-	at := 0
+	b     := strings.builder_make(0, alloc)
+	out   := collections.array_make(Page_Heading, 0, alloc)
+	seen  := collections.map_make(string, int, 0, alloc)
+	at    := 0
+
 	for at < len(html) {
-		rel2 := strings.index_string(html[at:], "<h2")
-		rel3 := strings.index_string(html[at:], "<h3")
-		rel := -1
+		rel2  := strings.index_string(html[at:], "<h2")
+		rel3  := strings.index_string(html[at:], "<h3")
+		rel   := -1
 		level := 2
 		if rel2 >= 0 && (rel3 < 0 || rel2 < rel3) {
-			rel = rel2
+			rel   = rel2
 			level = 2
 		} else if rel3 >= 0 {
-			rel = rel3
+			rel   = rel3
 			level = 3
 		}
 		if rel < 0 {
 			_, _ = strings.builder_write_string(&b, html[at:])
 			break
 		}
-		start := at + rel
+		start     := at + rel
 		after_tag := start + 3
 		if after_tag >= len(html) || (html[after_tag] != '>' && html[after_tag] != ' ') {
 			_, _ = strings.builder_write_string(&b, html[at:after_tag])
-			at = after_tag
+			at   = after_tag
 			continue
 		}
 		gt_rel := strings.index_byte(html[after_tag:], '>')
@@ -962,7 +985,7 @@ site_process_headings :: proc(arena: ^memory.Arena, html: string) -> (rewritten:
 			_, _ = strings.builder_write_string(&b, html[at:])
 			break
 		}
-		tag_end := after_tag + gt_rel
+		tag_end   := after_tag + gt_rel
 		close_tag := "</h2>" if level == 2 else "</h3>"
 		close_rel := strings.index_string(html[tag_end + 1:], close_tag)
 		if close_rel < 0 {
@@ -970,12 +993,12 @@ site_process_headings :: proc(arena: ^memory.Arena, html: string) -> (rewritten:
 			break
 		}
 		inner_start := tag_end + 1
-		inner_end := inner_start + close_rel
-		inner := html[inner_start:inner_end]
-		title := html_strip_tags(arena, inner)
-		attrs := html[after_tag:tag_end]
+		inner_end   := inner_start + close_rel
+		inner       := html[inner_start:inner_end]
+		title       := html_strip_tags(arena, inner)
+		attrs       := html[after_tag:tag_end]
 
-		id := ""
+		id     := ""
 		id_pos := strings.index_string(attrs, "id=\"")
 		if id_pos >= 0 {
 			id_s := id_pos + 4
@@ -986,25 +1009,26 @@ site_process_headings :: proc(arena: ^memory.Arena, html: string) -> (rewritten:
 		}
 		_, _ = strings.builder_write_string(&b, html[at:start])
 		if len(id) == 0 {
-			id = heading_slug(arena, title, &seen)
+			id   = heading_slug(arena, title, &seen)
 			_, _ = strings.builder_write_string(&b, "<h")
 			_, _ = strings.builder_write_i64(&b, i64(level))
 			_, _ = strings.builder_write_string(&b, " id=\"")
 			_, _ = strings.builder_write_string(&b, id)
-			_ = strings.builder_write_byte(&b, '"')
+			_    = strings.builder_write_byte(&b, '"')
 			_, _ = strings.builder_write_string(&b, attrs)
-			_ = strings.builder_write_byte(&b, '>')
+			_    = strings.builder_write_byte(&b, '>')
 			_, _ = strings.builder_write_string(&b, inner)
 			_, _ = strings.builder_write_string(&b, close_tag)
 		} else {
 			prev_count, found := collections.map_get(&seen, id)
 			if !found do prev_count = 0
-			_ = collections.map_set(&seen, id, prev_count + 1)
+			_    = collections.map_set(&seen, id, prev_count + 1)
 			_, _ = strings.builder_write_string(&b, html[start:inner_end + len(close_tag)])
 		}
-		_ = collections.append(&out, Page_Heading{level = level, id = id, title = title})
+		_  = collections.append(&out, Page_Heading {level = level, id = id, title = title})
 		at = inner_end + len(close_tag)
 	}
+
 	return strings.to_string(&b), collections.to_slice(&out)
 }
 
@@ -1014,20 +1038,22 @@ site_root_prefix :: proc(arena: ^memory.Arena, from_page: string) -> string {
 		return "./"
 	}
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	for _ in 0 ..< depth {
+
+	for _ in 0..<depth {
 		_, _ = strings.builder_write_string(&b, "../")
 	}
+
 	return strings.to_string(&b)
 }
 
 site_href :: proc(arena: ^memory.Arena, from_page: string, target: string) -> string {
-	alloc := memory.arena_allocator(arena)
-	root := site_root_prefix(arena, from_page)
-	clean := target
-	anchor := ""
+	alloc    := memory.arena_allocator(arena)
+	root     := site_root_prefix(arena, from_page)
+	clean    := target
+	anchor   := ""
 	hash_idx := strings.index_byte(target, '#')
 	if hash_idx >= 0 {
-		clean = target[:hash_idx]
+		clean  = target[:hash_idx]
 		anchor = target[hash_idx:]
 	}
 	if clean == "index.html" {
@@ -1054,22 +1080,24 @@ site_canonical_url :: proc(arena: ^memory.Arena, page_path: string) -> string {
 // Writes sitemap.xml, which lists the canonical address of each page, and robots.txt, which names it to crawlers.
 // The list comes from the pages that the site writes, so a page cannot be written and left out of it.
 site_write_crawler_files :: proc(arena: ^memory.Arena, pages: []Site_Page_Spec) -> bool {
-	alloc := memory.arena_allocator(arena)
+	alloc   := memory.arena_allocator(arena)
 	sitemap := strings.builder_make(0, alloc)
-	_, _ = strings.builder_write_string(&sitemap, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+	_, _     = strings.builder_write_string(&sitemap, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+
 	for spec in pages {
 		_, _ = strings.builder_write_string(&sitemap, "<url><loc>")
 		_, _ = strings.builder_write_string(&sitemap, html_escape(arena, site_canonical_url(arena, spec.path)))
 		_, _ = strings.builder_write_string(&sitemap, "</loc></url>\n")
 	}
+
 	_, _ = strings.builder_write_string(&sitemap, "</urlset>\n")
 	sitemap_path := path.join(SITE_OUTPUT, "sitemap.xml", allocator = alloc)
-	if len(sitemap_path) == 0 || os.write_entire_file(sitemap_path, transmute([]u8)strings.to_string(&sitemap)) != .None {
+	if len(sitemap_path) == 0 || os.write_entire_file(sitemap_path, transmute([]u8) strings.to_string(&sitemap)) != .None {
 		write_stderr("lextool: cannot write build/site/sitemap.xml\n")
 		return false
 	}
 	robots_path := path.join(SITE_OUTPUT, "robots.txt", allocator = alloc)
-	if len(robots_path) == 0 || os.write_entire_file(robots_path, transmute([]u8)string("User-agent: *\nAllow: /\n\nSitemap: " + SITE_CANONICAL_BASE + "/sitemap.xml\n")) != .None {
+	if len(robots_path) == 0 || os.write_entire_file(robots_path, transmute([]u8) string("User-agent: *\nAllow: /\n\nSitemap: " + SITE_CANONICAL_BASE + "/sitemap.xml\n")) != .None {
 		write_stderr("lextool: cannot write build/site/robots.txt\n")
 		return false
 	}
@@ -1077,13 +1105,14 @@ site_write_crawler_files :: proc(arena: ^memory.Arena, pages: []Site_Page_Spec) 
 }
 
 site_render_tree :: proc(arena: ^memory.Arena, from_page: string, sections: []Site_Nav_Section) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, "<nav class=\"tree\" aria-label=\"Documentation\">\n<ul class=\"tree-sections\">\n")
+
 	for sec, idx in sections {
 		cur := " aria-current=\"page\"" if from_page == sec.path else ""
 		_, _ = strings.builder_write_string(&b, "<li>\n<a href=\"")
 		_, _ = strings.builder_write_string(&b, site_href(arena, from_page, sec.path))
-		_ = strings.builder_write_byte(&b, '"')
+		_    = strings.builder_write_byte(&b, '"')
 		_, _ = strings.builder_write_string(&b, cur)
 		_, _ = strings.builder_write_string(&b, "><span><span class=\"tree-sec-num\">&sect;")
 		_, _ = strings.builder_write_i64(&b, i64(idx + 1))
@@ -1092,6 +1121,7 @@ site_render_tree :: proc(arena: ^memory.Arena, from_page: string, sections: []Si
 		_, _ = strings.builder_write_string(&b, "</span></a>\n")
 		if len(sec.headings) > 0 {
 			_, _ = strings.builder_write_string(&b, "<ul class=\"tree-lines\">\n")
+
 			for h in sec.headings {
 				if h.level != 2 do continue
 				href: string
@@ -1107,21 +1137,24 @@ site_render_tree :: proc(arena: ^memory.Arena, from_page: string, sections: []Si
 				_, _ = strings.builder_write_string(&b, html_escape(arena, h.title))
 				_, _ = strings.builder_write_string(&b, "</a></li>\n")
 			}
+
 			_, _ = strings.builder_write_string(&b, "</ul>\n")
 		}
 		_, _ = strings.builder_write_string(&b, "</li>\n")
 	}
+
 	_, _ = strings.builder_write_string(&b, "</ul>\n</nav>\n")
 	return strings.to_string(&b)
 }
 
 site_render_outline_headings :: proc(arena: ^memory.Arena, headings: []Page_Heading) -> string {
 	if len(headings) == 0 do return ""
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, "<details class=\"outline\">\n<summary>On this page</summary>\n<p class=\"outline-title\" aria-hidden=\"true\">On this page</p>\n<ul class=\"tree-lines\">\n")
-	i := 0
+	i   := 0
+
 	for i < len(headings) {
-		h := headings[i]
+		h   := headings[i]
 		_, _ = strings.builder_write_string(&b, "<li><a href=\"#")
 		_, _ = strings.builder_write_string(&b, h.id)
 		_, _ = strings.builder_write_string(&b, "\">")
@@ -1129,21 +1162,24 @@ site_render_outline_headings :: proc(arena: ^memory.Arena, headings: []Page_Head
 		_, _ = strings.builder_write_string(&b, "</a>")
 		if h.level == 2 && i + 1 < len(headings) && headings[i + 1].level == 3 {
 			_, _ = strings.builder_write_string(&b, "\n<ul class=\"tree-lines\">\n")
-			i += 1
+			i   += 1
+
 			for i < len(headings) && headings[i].level == 3 {
 				_, _ = strings.builder_write_string(&b, "<li><a href=\"#")
 				_, _ = strings.builder_write_string(&b, headings[i].id)
 				_, _ = strings.builder_write_string(&b, "\">")
 				_, _ = strings.builder_write_string(&b, html_escape(arena, headings[i].title))
 				_, _ = strings.builder_write_string(&b, "</a></li>\n")
-				i += 1
+				i   += 1
 			}
+
 			_, _ = strings.builder_write_string(&b, "</ul>\n")
 		} else {
 			i += 1
 		}
 		_, _ = strings.builder_write_string(&b, "</li>\n")
 	}
+
 	_, _ = strings.builder_write_string(&b, "</ul>\n</details>\n")
 	return strings.to_string(&b)
 }
@@ -1155,32 +1191,36 @@ site_is_hex_sha :: proc "contextless" (sha: string) -> bool {
 site_lookup_packed_ref :: proc(arena: ^memory.Arena, packed_path: string, ref_name: string) -> string {
 	raw, read_err := os.read_entire_file(packed_path, memory.arena_allocator(arena))
 	if read_err != .None do return ""
-	text := transmute(string)raw
-	pos := 0
+	text := transmute(string) raw
+	pos  := 0
+
 	for pos < len(text) {
 		end := pos
+
 		for end < len(text) && text[end] != '\n' do end += 1
+
 		line := strings.trim_space(text[pos:end])
-		pos = end + 1
+		pos   = end + 1
 		if len(line) == 0 || line[0] == '#' || line[0] == '^' do continue
 		sp := strings.index_byte(line, ' ')
 		if sp <= 0 do continue
-		sha := line[:sp]
+		sha  := line[:sp]
 		name := strings.trim_space(line[sp + 1:])
 		if name == ref_name && site_is_hex_sha(sha) {
 			return sha
 		}
 	}
+
 	return ""
 }
 
 site_read_git_commit :: proc(arena: ^memory.Arena) -> string {
-	alloc := memory.arena_allocator(arena)
+	alloc   := memory.arena_allocator(arena)
 	git_dir := ".git"
 	if !os.is_dir(git_dir) {
 		raw, r_err := os.read_entire_file(git_dir, alloc)
 		if r_err != .None do return ""
-		line := strings.trim_space(transmute(string)raw)
+		line := strings.trim_space(transmute(string) raw)
 		if !strings.has_prefix(line, "gitdir:") do return ""
 		target := strings.trim_space(line[7:])
 		if len(target) == 0 do return ""
@@ -1190,7 +1230,7 @@ site_read_git_commit :: proc(arena: ^memory.Arena) -> string {
 	if len(head_path) == 0 do return ""
 	head_raw, hr_err := os.read_entire_file(head_path, alloc)
 	if hr_err != .None do return ""
-	head := strings.trim_space(transmute(string)head_raw)
+	head := strings.trim_space(transmute(string) head_raw)
 	if !strings.has_prefix(head, "ref:") {
 		return head if site_is_hex_sha(head) else ""
 	}
@@ -1198,7 +1238,7 @@ site_read_git_commit :: proc(arena: ^memory.Arena) -> string {
 	if len(ref_name) == 0 do return ""
 	if ref_path := path.join(git_dir, ref_name, allocator = alloc); len(ref_path) > 0 {
 		if ref_raw, rr_err := os.read_entire_file(ref_path, alloc); rr_err == .None {
-			sha := strings.trim_space(transmute(string)ref_raw)
+			sha := strings.trim_space(transmute(string) ref_raw)
 			if site_is_hex_sha(sha) do return sha
 		}
 	}
@@ -1210,15 +1250,15 @@ site_read_git_commit :: proc(arena: ^memory.Arena) -> string {
 }
 
 site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sections: []Site_Nav_Section, commit_sha: string) -> string {
-	alloc := memory.arena_allocator(arena)
-	b := strings.builder_make(0, alloc)
-	root := site_root_prefix(arena, spec.path)
+	alloc     := memory.arena_allocator(arena)
+	b         := strings.builder_make(0, alloc)
+	root      := site_root_prefix(arena, spec.path)
 	canonical := site_canonical_url(arena, spec.path)
 	layout_cls := "layout-documentation" if spec.is_doc else "layout-presentation"
 
 	title_esc := html_escape(arena, spec.title)
-	desc_esc := html_escape(arena, spec.description)
-	og_image := SITE_CANONICAL_BASE + "/og.png"
+	desc_esc  := html_escape(arena, spec.description)
+	og_image  := SITE_CANONICAL_BASE + "/og.png"
 
 	head_html := format.to_string(
 		"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{0}</title>\n<meta name=\"description\" content=\"{1}\">\n<meta name=\"theme-color\" content=\"#f5f8f4\" media=\"(prefers-color-scheme: light)\">\n<meta name=\"theme-color\" content=\"#0f1612\" media=\"(prefers-color-scheme: dark)\">\n<link rel=\"canonical\" href=\"{2}\">\n<meta property=\"og:site_name\" content=\"Lex Programming Language\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"{0}\">\n<meta property=\"og:description\" content=\"{1}\">\n<meta property=\"og:url\" content=\"{2}\">\n<meta property=\"og:image\" content=\"{3}\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"og:image:alt\" content=\"Lex Programming Language\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:title\" content=\"{0}\">\n<meta name=\"twitter:description\" content=\"{1}\">\n<meta name=\"twitter:image\" content=\"{3}\">\n<link rel=\"icon\" href=\"{4}favicon.svg\" type=\"image/svg+xml\">\n<script>(function(){{try{{var t=localStorage.getItem(\"lex-theme\");if(t===\"dark\"||t===\"light\")document.documentElement.dataset.theme=t;}}catch(e){{}}}})();</script>\n<link rel=\"stylesheet\" href=\"{4}style.css\">\n<script src=\"{4}hints.js\" defer></script>\n<script src=\"{4}nav.js\" data-root=\"{4}\" defer></script>\n</head>\n<body class=\"section-{5} {6}\">\n<a class=\"skip\" href=\"#content\">Skip to the content</a>\n",
@@ -1233,12 +1273,12 @@ site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sect
 	)
 	_, _ = strings.builder_write_string(&b, head_html)
 
-	lang_cur := " aria-current=\"page\"" if spec.section == "language" else ""
-	std_cur := " aria-current=\"page\"" if spec.section == "stdlib" else ""
-	decl_cur := " aria-current=\"page\"" if spec.section == "declarations" else ""
+	lang_cur  := " aria-current=\"page\"" if spec.section == "language" else ""
+	std_cur   := " aria-current=\"page\"" if spec.section == "stdlib" else ""
+	decl_cur  := " aria-current=\"page\"" if spec.section == "declarations" else ""
 	tools_cur := " aria-current=\"page\"" if spec.section == "tools" else ""
-	cli_cur := " aria-current=\"page\"" if spec.section == "cli" else ""
-	src_cur := " aria-current=\"page\"" if spec.section == "sources" else ""
+	cli_cur   := " aria-current=\"page\"" if spec.section == "cli" else ""
+	src_cur   := " aria-current=\"page\"" if spec.section == "sources" else ""
 
 	bar_html := format.to_string(
 		"<header class=\"bar\">\n<div class=\"bar-inner\">\n<a class=\"bar-home\" href=\"{0}\"><img src=\"{1}logo.svg\" width=\"28\" height=\"30\" alt=\"\">Lex</a>\n<details class=\"bar-menu\">\n<summary class=\"bar-menu-button\" aria-label=\"Menu\"><svg class=\"icon icon-menu\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 12h16\"/><path d=\"M4 6h16\"/><path d=\"M4 18h16\"/></svg><svg class=\"icon icon-close\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg><span class=\"bar-menu-name\">Menu</span></summary>\n<div class=\"bar-menu-content\">\n<nav class=\"bar-sections\" aria-label=\"Sections\">\n<ul>\n<li><a href=\"{2}\"{3}>Language</a></li>\n<li><a href=\"{4}\"{5}>Stdlib</a></li>\n<li><a href=\"{6}\"{7}>Declarations</a></li>\n<li><a href=\"{8}\"{9}>Tools</a></li>\n<li><a href=\"{10}\"{11}>CLI</a></li>\n<li><a href=\"{12}\"{13}>Sources</a></li>\n<li><a href=\"{14}\">GitHub</a></li>\n</ul>\n</nav>\n<div class=\"search\" role=\"search\">\n<label class=\"search-label\" for=\"site-search-input\">Search</label>\n<input id=\"site-search-input\" type=\"search\" placeholder=\"Search (/)\" autocomplete=\"off\">\n<div id=\"site-search-panel\" class=\"search-panel\" hidden>\n<ul id=\"site-search-list\" class=\"search-list\"></ul>\n</div>\n</div>\n",
@@ -1274,6 +1314,7 @@ site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sect
 		_, _ = strings.builder_write_string(&b, "<div class=\"text\">\n")
 		if len(spec.crumbs) > 0 {
 			_, _ = strings.builder_write_string(&b, "<nav class=\"crumbs\" aria-label=\"Breadcrumbs\">\n<ol>\n")
+
 			for c in spec.crumbs {
 				_, _ = strings.builder_write_string(&b, "<li><a href=\"")
 				_, _ = strings.builder_write_string(&b, site_href(arena, spec.path, c.path))
@@ -1281,12 +1322,13 @@ site_render_framed_page :: proc(arena: ^memory.Arena, spec: Site_Page_Spec, sect
 				_, _ = strings.builder_write_string(&b, html_escape(arena, c.title))
 				_, _ = strings.builder_write_string(&b, "</a></li>\n")
 			}
+
 			_, _ = strings.builder_write_string(&b, "<li aria-current=\"page\">")
 			_, _ = strings.builder_write_string(&b, html_escape(arena, spec.short_title))
 			_, _ = strings.builder_write_string(&b, "</li>\n</ol>\n</nav>\n")
 		}
 		_, _ = strings.builder_write_string(&b, spec.body)
-		_ = strings.builder_write_byte(&b, '\n')
+		_    = strings.builder_write_byte(&b, '\n')
 		if len(spec.prev.path) != 0 || len(spec.next.path) != 0 {
 			_, _ = strings.builder_write_string(&b, "<nav class=\"neighbours\" aria-label=\"Previous and next\">\n")
 			if len(spec.prev.path) != 0 {
@@ -1341,6 +1383,7 @@ site_copy_assets :: proc(arena: ^memory.Arena, from: string, to: string) -> bool
 	}
 	entries, ok := entries_sorted(arena, from)
 	if !ok do return false
+
 	for entry in entries {
 		source := path.join(from, entry.name, allocator = alloc)
 		target := path.join(to, entry.name, allocator = alloc)
@@ -1351,14 +1394,16 @@ site_copy_assets :: proc(arena: ^memory.Arena, from: string, to: string) -> bool
 			if !copy_raw(arena, source, target) do return false
 		}
 	}
+
 	return true
 }
 
 site_collect_html_files :: proc(arena: ^memory.Arena, base_dir: string, dir: string, out: ^collections.Array(string)) -> bool {
-	alloc := memory.arena_allocator(arena)
+	alloc       := memory.arena_allocator(arena)
 	entries, ok := entries_sorted(arena, dir)
 	if !ok do return false
 	base_prefix := format.to_string("{}/", base_dir, allocator = alloc)
+
 	for entry in entries {
 		full := path.join(dir, entry.name, allocator = alloc)
 		if len(full) == 0 do return false
@@ -1369,11 +1414,12 @@ site_collect_html_files :: proc(arena: ^memory.Arena, base_dir: string, dir: str
 			if collections.append(out, rel) != .None do return false
 		}
 	}
+
 	return true
 }
 
 site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
-	alloc := memory.arena_allocator(arena)
+	alloc      := memory.arena_allocator(arena)
 	html_files := collections.array_make(string, 0, alloc)
 	if !site_collect_html_files(arena, root_dir, root_dir, &html_files) do return false
 	files := collections.to_slice(&html_files)
@@ -1382,7 +1428,7 @@ site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 		return false
 	}
 
-	pages := collections.array_make(Page_Anchor_Set, 0, alloc)
+	pages      := collections.array_make(Page_Anchor_Set, 0, alloc)
 	page_index := collections.map_make(string, int, 0, alloc)
 
 	for rel in files {
@@ -1393,55 +1439,59 @@ site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 			write_stderr_fmt("lextool: cannot read {}\n", full)
 			return false
 		}
-		text := transmute(string)raw
-		ids := collections.map_make(string, bool, 0, alloc)
-		at := 0
+		text := transmute(string) raw
+		ids  := collections.map_make(string, bool, 0, alloc)
+		at   := 0
+
 		for {
 			pos := strings.index_string(text[at:], "id=\"")
 			if pos < 0 do break
 			s := at + pos + 4
 			e := strings.index_byte(text[s:], '"')
 			if e < 0 do break
-			_ = collections.map_set(&ids, text[s:s + e], true)
+			_  = collections.map_set(&ids, text[s:s + e], true)
 			at = s + e + 1
 		}
+
 		idx := pages.count
-		_ = collections.append(&pages, Page_Anchor_Set{rel = rel, text = text, ids = ids})
-		_ = collections.map_set(&page_index, rel, idx)
+		_    = collections.append(&pages, Page_Anchor_Set {rel = rel, text = text, ids = ids})
+		_    = collections.map_set(&page_index, rel, idx)
 	}
 
 	page_slice := collections.to_slice(&pages)
-	ok := true
-	attrs := [2]string{"href=\"", "src=\""}
+	ok         := true
+	attrs      := [2]string {"href=\"", "src=\""}
 	root_prefix := format.to_string("{}/", root_dir, allocator = alloc)
 
 	for page in page_slice {
 		full_page := path.join(root_dir, page.rel, allocator = alloc)
-		page_dir := path.parent(full_page)
-		text := page.text
+		page_dir  := path.parent(full_page)
+		text      := page.text
+
 		for attr in attrs {
 			at := 0
+
 			for {
 				pos := strings.index_string(text[at:], attr)
 				if pos < 0 do break
 				before := at + pos - 1
-				s := at + pos + len(attr)
-				e := strings.index_byte(text[s:], '"')
+				s      := at + pos + len(attr)
+				e      := strings.index_byte(text[s:], '"')
 				if e < 0 do break
 				val := text[s:s + e]
-				at = s + e + 1
+				at   = s + e + 1
 				if before >= 0 && text[before] != ' ' && text[before] != '\n' && text[before] != '\t' {
 					continue
 				}
 				if strings.has_prefix(val, "http://") || strings.has_prefix(val, "https://") ||
-				   strings.has_prefix(val, "mailto:") || strings.has_prefix(val, "data:") {
+				strings.has_prefix(val, "mailto:") || strings.has_prefix(val, "data:") {
 					continue
 				}
-				target_part := val
+				target_part   := val
 				target_anchor := ""
-				hash_idx := strings.index_byte(val, '#')
+				hash_idx      := strings.index_byte(val, '#')
 				if hash_idx >= 0 {
-					target_part = val[:hash_idx]
+					target_part   = val[:hash_idx]
 					target_anchor = val[hash_idx + 1:]
 				}
 				target_full := ""
@@ -1460,9 +1510,9 @@ site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 					continue
 				}
 				if len(target_anchor) != 0 {
-					target_rel := strings.trim_prefix(target_full, root_prefix)
+					target_rel     := strings.trim_prefix(target_full, root_prefix)
 					pidx, has_file := collections.map_get(&page_index, target_rel)
-					has_anchor := false
+					has_anchor     := false
 					if has_file {
 						found_val, found_id := collections.map_get(&page_slice[pidx].ids, target_anchor)
 						has_anchor = found_id && found_val
@@ -1475,11 +1525,12 @@ site_verify_all_links :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 			}
 		}
 	}
+
 	return ok
 }
 
 site_verify_skill :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
-	alloc := memory.arena_allocator(arena)
+	alloc      := memory.arena_allocator(arena)
 	skill_path := path.join(root_dir, "SKILL.md", allocator = alloc)
 	if len(skill_path) == 0 do return false
 	raw, read_err := os.read_entire_file(skill_path, alloc)
@@ -1487,7 +1538,7 @@ site_verify_skill :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 		write_stderr_fmt("lextool: missing {}\n", skill_path)
 		return false
 	}
-	text := transmute(string)raw
+	text := transmute(string) raw
 	if !strings.has_prefix(text, "---\n") {
 		write_stderr("lextool: site/SKILL.md must start with YAML frontmatter (---)\n")
 		return false
@@ -1503,14 +1554,16 @@ site_verify_skill :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 		return false
 	}
 
-	ok := true
+	ok     := true
 	prefix := SITE_CANONICAL_BASE + "/"
-	at := 0
+	at     := 0
+
 	for {
 		pos := strings.index_string(text[at:], prefix)
 		if pos < 0 do break
 		s := at + pos + len(prefix)
 		e := s
+
 		for e < len(text) {
 			c := text[e]
 			if c == ')' || c == ']' || c == '`' || c == '"' || c == '\'' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' {
@@ -1518,8 +1571,9 @@ site_verify_skill :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 			}
 			e += 1
 		}
-		rel := text[s:e]
-		at = e
+
+		rel      := text[s:e]
+		at        = e
 		hash_idx := strings.index_byte(rel, '#')
 		if hash_idx >= 0 {
 			rel = rel[:hash_idx]
@@ -1533,5 +1587,6 @@ site_verify_skill :: proc(arena: ^memory.Arena, root_dir: string) -> bool {
 			ok = false
 		}
 	}
+
 	return ok
 }

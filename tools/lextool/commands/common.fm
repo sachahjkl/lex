@@ -71,7 +71,7 @@ resolve_formula_binary :: proc(arena: ^memory.Arena) -> string {
 
 build_formula_command :: proc(arena: ^memory.Arena, exe: string, subcommand: string, release: bool, tail: []string) -> (command: []string, ok: bool) {
 	alloc := memory.arena_allocator(arena)
-	cmd := collections.array_make(string, 0, alloc)
+	cmd   := collections.array_make(string, 0, alloc)
 	if collections.append(&cmd, exe) != .None do return nil, false
 	if collections.append(&cmd, subcommand) != .None do return nil, false
 	if release {
@@ -85,9 +85,11 @@ build_formula_command :: proc(arena: ^memory.Arena, exe: string, subcommand: str
 	}
 	if collections.append(&cmd, "--collection") != .None do return nil, false
 	if collections.append(&cmd, "lex=src") != .None do return nil, false
+
 	for item in tail {
 		if collections.append(&cmd, item) != .None do return nil, false
 	}
+
 	return collections.to_slice(&cmd), true
 }
 
@@ -95,11 +97,11 @@ run_formula :: proc(arena: ^memory.Arena, subcommand: string, release: bool, tai
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 
-	exe := resolve_formula_binary(arena)
+	exe         := resolve_formula_binary(arena)
 	command, ok := build_formula_command(arena, exe, subcommand, release, tail)
 	if !ok do return false
 
-	proc_handle, start_err := os.process_start(os.Process_Desc{command = command})
+	proc_handle, start_err := os.process_start(os.Process_Desc {command = command})
 	if start_err != .None {
 		write_stderr_fmt("lextool: cannot start {}\n", exe)
 		return false
@@ -124,21 +126,21 @@ run_formula_quiet :: proc(arena: ^memory.Arena, subcommand: string, release: boo
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 
-	exe := resolve_formula_binary(arena)
+	exe         := resolve_formula_binary(arena)
 	command, ok := build_formula_command(arena, exe, subcommand, release, tail)
 	if !ok do return false
 
-	res, run_err := os.process_run(os.Process_Desc{command = command}, memory.arena_allocator(arena))
+	res, run_err := os.process_run(os.Process_Desc {command = command}, memory.arena_allocator(arena))
 	if run_err != .None {
 		write_stderr_fmt("lextool: cannot start {}\n", exe)
 		return false
 	}
 	if res.exit_code != 0 {
 		if len(res.stderr_bytes) > 0 {
-			write_stderr(transmute(string)res.stderr_bytes)
+			write_stderr(transmute(string) res.stderr_bytes)
 		}
 		if len(res.stdout_bytes) > 0 {
-			write_stderr(transmute(string)res.stdout_bytes)
+			write_stderr(transmute(string) res.stdout_bytes)
 		}
 		write_stderr_fmt("lextool: {} failed with exit code {}\n", exe, res.exit_code)
 		return false
@@ -150,39 +152,45 @@ replace_all :: proc(arena: ^memory.Arena, text: string, old_sub: string, new_sub
 	if len(old_sub) == 0 || len(text) < len(old_sub) {
 		return text
 	}
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b      := strings.builder_make(0, memory.arena_allocator(arena))
 	cursor := 0
+
 	for cursor < len(text) {
 		rel := strings.index_string(text[cursor:], old_sub)
 		if rel < 0 {
 			_, _ = strings.builder_write_string(&b, text[cursor:])
 			break
 		}
-		_, _ = strings.builder_write_string(&b, text[cursor:cursor + rel])
-		_, _ = strings.builder_write_string(&b, new_sub)
+		_, _    = strings.builder_write_string(&b, text[cursor:cursor + rel])
+		_, _    = strings.builder_write_string(&b, new_sub)
 		cursor += rel + len(old_sub)
 	}
+
 	return strings.to_string(&b)
 }
 
 trim_right_byte :: proc "contextless" (text: string, ch: u8) -> string {
 	end := len(text)
+
 	for end > 0 && text[end - 1] == ch {
 		end -= 1
 	}
+
 	return text[:end]
 }
 
 split_lines :: proc(arena: ^memory.Arena, raw_text: string) -> []string {
-	text := replace_all(arena, raw_text, "\r\n", "\n")
+	text  := replace_all(arena, raw_text, "\r\n", "\n")
 	lines := collections.array_make(string, 0, memory.arena_allocator(arena))
 	start := 0
+
 	for index := 0; index < len(text); index += 1 {
 		if text[index] == '\n' {
-			_ = collections.append(&lines, text[start:index])
+			_     = collections.append(&lines, text[start:index])
 			start = index + 1
 		}
 	}
+
 	if start < len(text) || len(text) == 0 {
 		_ = collections.append(&lines, text[start:])
 	}
@@ -191,10 +199,12 @@ split_lines :: proc(arena: ^memory.Arena, raw_text: string) -> []string {
 
 count_byte :: proc "contextless" (text: string, target: u8) -> int {
 	total := 0
-	for ch in transmute([]u8)text {
+
+	for ch in transmute([]u8) text {
 		if ch == target {
 			total += 1
 		}
 	}
+
 	return total
 }

@@ -16,7 +16,7 @@ tree_hash :: #import "lex:tree"
 value_kinds :: #import "lex:units"
 
 LEX_EVAL_OUTPUT_BYTES_FIRST :: 64 * 1024
-LEX_EVAL_OUTPUT_BYTES_MOST  :: 256 * 1024 * 1024
+LEX_EVAL_OUTPUT_BYTES_MOST :: 256 * 1024 * 1024
 
 // Largest integer magnitude every RFC 8259 / IEEE-754 double JSON reader keeps
 // without loss: 2^53 - 1.
@@ -44,7 +44,7 @@ import_load_path :: proc "contextless" (data: rawptr, rel_path: string) -> (stri
 	}
 	ctx := context_default()
 	push_context ctx {
-		alloc := memory.arena_allocator(folder_state.arena)
+		alloc     := memory.arena_allocator(folder_state.arena)
 		full_path := path.join(folder_state.folder, rel_path, allocator = alloc)
 		if len(full_path) == 0 {
 			return "", false
@@ -53,7 +53,7 @@ import_load_path :: proc "contextless" (data: rawptr, rel_path: string) -> (stri
 		if read_err != .None {
 			return "", false
 		}
-		return transmute(string)bytes, true
+		return transmute(string) bytes, true
 	}
 	return "", false
 }
@@ -68,7 +68,7 @@ import_load_object :: proc "contextless" (data: rawptr, kind: tree_hash.Tree_Ent
 
 @(private = "file")
 make_import_loader :: proc(folder: ^Import_Folder) -> lex_evaluator.Declaration_Loader {
-	return lex_evaluator.Declaration_Loader{
+	return lex_evaluator.Declaration_Loader {
 		data        = folder,
 		load_path   = import_load_path,
 		load_object = import_load_object,
@@ -78,6 +78,7 @@ make_import_loader :: proc(folder: ^Import_Folder) -> lex_evaluator.Declaration_
 format_source_string :: proc(arena: ^memory.Arena, source: string) -> (formatted: string, err: lex_tools.Format_Error) {
 	cap_bytes := max(len(source) * 4 + 256, 4096)
 	max_bytes := lex_parser.DECLARATION_TEXT_BYTES_MOST * 2
+
 	for {
 		mark := memory.arena_mark(arena)
 		buf, alloc_ok := memory.arena_allocate_bytes_uninitialized(arena, cap_bytes, 8)
@@ -94,25 +95,26 @@ format_source_string :: proc(arena: ^memory.Arena, source: string) -> (formatted
 			memory.arena_reset(arena, mark)
 			return "", fmt_err
 		}
-		return transmute(string)buf[:written], .None
+		return transmute(string) buf[:written], .None
 	}
+
 	return "", .Buffer_Too_Small
 }
 
 eval_source_to_text :: proc(
-	arena:      ^memory.Arena,
-	name:       string,
-	source:     string,
-	folder:     string,
-	form:       Value_Form,
+	arena: ^memory.Arena,
+	name: string,
+	source: string,
+	folder: string,
+	form: Value_Form,
 	field_path: string = "",
 ) -> (text: string, refusal: string) {
 	out, err := evaluate_source(arena, name, source, folder, field_path)
 	if len(err) != 0 {
 		return "", err
 	}
-	init_cap := max(len(out) * 2, 256)
-	builder := strings.builder_make(init_cap, memory.arena_allocator(arena))
+	init_cap  := max(len(out) * 2, 256)
+	builder   := strings.builder_make(init_cap, memory.arena_allocator(arena))
 	write_err := lex_write_output(arena, &builder, out, form)
 	if len(write_err) != 0 {
 		msg := format.to_string("{}: cannot format value: {}", name, write_err, allocator = memory.arena_allocator(arena))
@@ -125,10 +127,10 @@ eval_source_to_text :: proc(
 }
 
 evaluate_source :: proc(
-	arena:      ^memory.Arena,
-	name:       string,
-	source:     string,
-	folder:     string,
+	arena: ^memory.Arena,
+	name: string,
+	source: string,
+	folder: string,
 	field_path: string = "",
 ) -> (out: []u8, refusal: string) {
 	if len(source) > lex_parser.DECLARATION_TEXT_BYTES_MOST {
@@ -141,12 +143,12 @@ evaluate_source :: proc(
 		)
 		return nil, msg
 	}
-	imp := Import_Folder{folder = folder, arena = arena}
-	cfg := lex_evaluator.Declaration_Config{
+	imp := Import_Folder {folder = folder, arena = arena}
+	cfg := lex_evaluator.Declaration_Config {
 		loader = make_import_loader(&imp),
 	}
 	output_bytes := max(LEX_EVAL_OUTPUT_BYTES_FIRST, len(source) * 4)
-	scale := lex_evaluator.declaration_scale_of_text(u64(len(source)))
+	scale        := lex_evaluator.declaration_scale_of_text(u64(len(source)))
 
 	// Leave headroom in caller arena for any imported .lex files; otherwise fall
 	// back to an OS slab released immediately when evaluation finishes.
@@ -154,16 +156,16 @@ evaluate_source :: proc(
 	ws_size := size_of(lex_evaluator.Declaration_Workspace)
 
 	for {
-		out_mark := memory.arena_mark(arena)
+		out_mark       := memory.arena_mark(arena)
 		buffer, buf_ok := memory.arena_allocate_bytes_uninitialized(arena, output_bytes, 8)
 		if !buf_ok {
 			return nil, "cannot allocate canonical output buffer"
 		}
 		buf_start := int(uintptr(raw_data(buffer)) - uintptr(raw_data(arena.buffer)))
 
-		pools := lex_evaluator.declaration_pools_of_scale(scale)
+		pools      := lex_evaluator.declaration_pools_of_scale(scale)
 		pool_bytes := lex_evaluator.declaration_workspace_bytes(pools)
-		use_arena := memory.arena_remaining(arena) >= ws_size + pool_bytes + 128 + IMPORT_ARENA_HEADROOM
+		use_arena  := memory.arena_remaining(arena) >= ws_size + pool_bytes + 128 + IMPORT_ARENA_HEADROOM
 
 		workspace: ^lex_evaluator.Declaration_Workspace
 		pool_slice: []u8
@@ -171,10 +173,10 @@ evaluate_source :: proc(
 		pool_os_slab: []u8
 
 		if use_arena {
-			ws_mem, ws_ok := memory.arena_allocate_bytes_uninitialized(arena, ws_size, 64)
+			ws_mem, ws_ok  := memory.arena_allocate_bytes_uninitialized(arena, ws_size, 64)
 			pool_mem, p_ok := memory.arena_allocate_bytes_uninitialized(arena, pool_bytes, 64)
 			if ws_ok && p_ok {
-				workspace = (^lex_evaluator.Declaration_Workspace)(raw_data(ws_mem))
+				workspace  = (^lex_evaluator.Declaration_Workspace)(raw_data(ws_mem))
 				pool_slice = pool_mem
 			} else {
 				use_arena = false
@@ -193,11 +195,11 @@ evaluate_source :: proc(
 				msg := format.to_string("{}: cannot allocate evaluator pools", name, allocator = memory.arena_allocator(arena))
 				return nil, msg
 			}
-			ws_os_slab = ws_slab
-			pool_os_slab = pool_slab
-			workspace = (^lex_evaluator.Declaration_Workspace)(raw_data(ws_slab))
+			ws_os_slab      = ws_slab
+			pool_os_slab    = pool_slab
+			workspace       = (^lex_evaluator.Declaration_Workspace)(raw_data(ws_slab))
 			aligned_offset := memory.align_forward(int(uintptr(raw_data(pool_slab))), 64) - int(uintptr(raw_data(pool_slab)))
-			pool_slice = pool_slab[aligned_offset:aligned_offset + pool_bytes]
+			pool_slice      = pool_slab[aligned_offset:aligned_offset + pool_bytes]
 		}
 
 		workspace^ = {}
@@ -227,7 +229,7 @@ evaluate_source :: proc(
 			if len(pool_os_slab) > 0 do _ = os.memory_free(pool_os_slab)
 			if len(ws_os_slab) > 0 do _ = os.memory_free(ws_os_slab)
 			// Reclaim workspace, pools, imports, and unused output tail while keeping buffer[:written].
-			memory.arena_reset(arena, memory.Arena_Mark{used = buf_start + written})
+			memory.arena_reset(arena, memory.Arena_Mark {used = buf_start + written})
 			return buffer[:written], ""
 		case .Refused:
 			next_scale, can_grow := lex_evaluator.declaration_scale_after(workspace, scale)
@@ -238,10 +240,10 @@ evaluate_source :: proc(
 				scale = next_scale
 				continue
 			}
-			memory.arena_reset(arena, memory.Arena_Mark{used = buf_start + written})
-			reader := declaration_eval.Output_Reader{bytes = buffer[:written], offset = declaration_eval.OUTPUT_HEADER_BYTES}
+			memory.arena_reset(arena, memory.Arena_Mark {used = buf_start + written})
+			reader    := declaration_eval.Output_Reader {bytes = buffer[:written], offset = declaration_eval.OUTPUT_HEADER_BYTES}
 			detail, _ := declaration_eval.output_read_string(&reader)
-			sentence := refusal_sentence(arena, name, header, detail)
+			sentence  := refusal_sentence(arena, name, header, detail)
 			return nil, sentence
 		}
 		if len(pool_os_slab) > 0 do _ = os.memory_free(pool_os_slab)
@@ -249,25 +251,26 @@ evaluate_source :: proc(
 		memory.arena_reset(arena, out_mark)
 		return nil, "unknown evaluation status"
 	}
+
 	return nil, "evaluation stopped unexpectedly"
 }
 
 @(private = "file")
 output_refusal_name :: proc "contextless" (refusal: declaration_eval.Output_Refusal) -> string {
 	switch refusal {
-	case .None:                 return "None"
-	case .Too_Small:            return "Too_Small"
-	case .Unknown_Status:       return "Unknown_Status"
+	case .None: return "None"
+	case .Too_Small: return "Too_Small"
+	case .Unknown_Status: return "Unknown_Status"
 	case .Unknown_Failure_Kind: return "Unknown_Failure_Kind"
-	case .Bad_Reserved:         return "Bad_Reserved"
-	case .Unknown_Value_Tag:    return "Unknown_Value_Tag"
-	case .Truncated:            return "Truncated"
-	case .Bad_Boolean:          return "Bad_Boolean"
-	case .Bad_Text:             return "Bad_Text"
+	case .Bad_Reserved: return "Bad_Reserved"
+	case .Unknown_Value_Tag: return "Unknown_Value_Tag"
+	case .Truncated: return "Truncated"
+	case .Bad_Boolean: return "Bad_Boolean"
+	case .Bad_Text: return "Bad_Text"
 	case .Depth_Limit_Exceeded: return "Depth_Limit_Exceeded"
-	case .Unsorted_Record:      return "Unsorted_Record"
-	case .Trailing_Bytes:       return "Trailing_Bytes"
-	case .Bad_Integer_Unit:     return "Bad_Integer_Unit"
+	case .Unsorted_Record: return "Unsorted_Record"
+	case .Trailing_Bytes: return "Trailing_Bytes"
+	case .Bad_Integer_Unit: return "Bad_Integer_Unit"
 	}
 	return "Unknown"
 }
@@ -382,11 +385,11 @@ lex_read_problem :: proc(arena: ^memory.Arena, refusal: declaration_eval.Output_
 }
 
 lex_write_value :: proc(
-	arena:   ^memory.Arena,
+	arena: ^memory.Arena,
 	builder: ^strings.Builder,
-	reader:  ^declaration_eval.Output_Reader,
-	depth:   int,
-	form:    Value_Form,
+	reader: ^declaration_eval.Output_Reader,
+	depth: int,
+	form: Value_Form,
 ) -> (problem: string) {
 	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
 		return format.to_string("the value nests deeper than {} levels", declaration_eval.OUTPUT_DEPTH_LIMIT, allocator = memory.arena_allocator(arena))
@@ -431,7 +434,7 @@ lex_write_value :: proc(
 			_, _ = strings.builder_write_string(builder, "\"}")
 		case .Lex:
 			_, _ = strings.builder_write_i64(builder, value)
-			_ = strings.builder_write_byte(builder, ' ')
+			_    = strings.builder_write_byte(builder, ' ')
 			_, _ = strings.builder_write_string(builder, unit_name)
 		}
 	case .Boolean:
@@ -460,7 +463,7 @@ lex_write_value :: proc(
 			write_text(builder, name, .Json)
 			_ = strings.builder_write_byte(builder, '}')
 		case .Lex:
-			_ = strings.builder_write_byte(builder, '.')
+			_    = strings.builder_write_byte(builder, '.')
 			_, _ = strings.builder_write_string(builder, name)
 		}
 	case .Hash, .Module_Ref, .Tree_Ref:
@@ -484,7 +487,7 @@ lex_write_value :: proc(
 		case .Lex:
 			if tag != .Hash {
 				_, _ = strings.builder_write_string(builder, tag_name)
-				_ = strings.builder_write_byte(builder, '(')
+				_    = strings.builder_write_byte(builder, '(')
 			}
 			write_hash(builder, hash)
 			if tag != .Hash {
@@ -532,7 +535,8 @@ lex_write_value :: proc(
 			_, _ = strings.builder_write_string(builder, "store(")
 			write_text(builder, name, .Lex)
 		}
-		for index in 0 ..< right_count {
+
+		for index in 0..<right_count {
 			right, right_refusal := declaration_eval.output_read_string(reader)
 			if right_refusal != .None {
 				return lex_read_problem(arena, right_refusal)
@@ -548,6 +552,7 @@ lex_write_value :: proc(
 				_, _ = strings.builder_write_string(builder, right)
 			}
 		}
+
 		_, _ = strings.builder_write_string(builder, "]}}" if form == .Json else ")")
 	case .Recipe_Ref:
 		recipe, recipe_refusal := declaration_eval.output_read_hash(reader)
@@ -564,7 +569,7 @@ lex_write_value :: proc(
 		}
 		switch form {
 		case .Json:
-			_, _ = strings.builder_write_string(builder, "{\"$recipe\":{\"arguments\":")
+			_, _    = strings.builder_write_string(builder, "{\"$recipe\":{\"arguments\":")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
@@ -579,7 +584,7 @@ lex_write_value :: proc(
 			write_hash(builder, recipe)
 			_, _ = strings.builder_write_string(builder, ", builder = ")
 			write_builder(builder, builder_hash, builder_entry, .Lex)
-			_, _ = strings.builder_write_string(builder, ", arguments = ")
+			_, _    = strings.builder_write_string(builder, ", arguments = ")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
@@ -602,7 +607,8 @@ lex_write_value :: proc(
 			return lex_read_problem(arena, refusal)
 		}
 		_ = strings.builder_write_byte(builder, '[')
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			if index > 0 {
 				_, _ = strings.builder_write_string(builder, "," if form == .Json else ", ")
 			}
@@ -611,6 +617,7 @@ lex_write_value :: proc(
 				return problem
 			}
 		}
+
 		_ = strings.builder_write_byte(builder, ']')
 	case .Record:
 		count, refusal := declaration_eval.output_read_u32(reader)
@@ -622,7 +629,8 @@ lex_write_value :: proc(
 			return ""
 		}
 		_, _ = strings.builder_write_string(builder, "{" if form == .Json else "{ ")
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			name, name_refusal := declaration_eval.output_read_string(reader)
 			if name_refusal != .None {
 				return lex_read_problem(arena, name_refusal)
@@ -646,6 +654,7 @@ lex_write_value :: proc(
 				return problem
 			}
 		}
+
 		_, _ = strings.builder_write_string(builder, "}" if form == .Json else " }")
 	case .Declaration_Ref:
 		tree_hash_val, tree_refusal := declaration_eval.output_read_hash(reader)
@@ -677,7 +686,8 @@ lex_write_value :: proc(
 			write_hash(builder, tree_hash_val)
 			_, _ = strings.builder_write_string(builder, ") with { ")
 		}
-		for index in 0 ..< override_count {
+
+		for index in 0..<override_count {
 			override_path, path_refusal := declaration_eval.output_read_string(reader)
 			if path_refusal != .None {
 				return lex_read_problem(arena, path_refusal)
@@ -702,6 +712,7 @@ lex_write_value :: proc(
 				_ = strings.builder_write_byte(builder, '}')
 			}
 		}
+
 		switch form {
 		case .Json:
 			_, _ = strings.builder_write_string(builder, "],\"tree\":\"")
@@ -714,17 +725,17 @@ lex_write_value :: proc(
 		tag_name := "plan" if tag == .Plan else "lexicon"
 		switch form {
 		case .Json:
-			_, _ = strings.builder_write_string(builder, "{\"$")
-			_, _ = strings.builder_write_string(builder, tag_name)
-			_, _ = strings.builder_write_string(builder, "\":")
+			_, _    = strings.builder_write_string(builder, "{\"$")
+			_, _    = strings.builder_write_string(builder, tag_name)
+			_, _    = strings.builder_write_string(builder, "\":")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
 			_ = strings.builder_write_byte(builder, '}')
 		case .Lex:
-			_, _ = strings.builder_write_string(builder, tag_name)
-			_ = strings.builder_write_byte(builder, ' ')
+			_, _    = strings.builder_write_string(builder, tag_name)
+			_       = strings.builder_write_byte(builder, ' ')
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
@@ -733,24 +744,24 @@ lex_write_value :: proc(
 	case .Described:
 		switch form {
 		case .Json:
-			_, _ = strings.builder_write_string(builder, "{\"$described\":{\"value\":")
+			_, _    = strings.builder_write_string(builder, "{\"$described\":{\"value\":")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
-			_, _ = strings.builder_write_string(builder, ",\"description\":")
+			_, _    = strings.builder_write_string(builder, ",\"description\":")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
 			_, _ = strings.builder_write_string(builder, "}}")
 		case .Lex:
-			_, _ = strings.builder_write_string(builder, "described(")
+			_, _    = strings.builder_write_string(builder, "described(")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
 			}
-			_, _ = strings.builder_write_string(builder, ", ")
+			_, _    = strings.builder_write_string(builder, ", ")
 			problem = lex_write_value(arena, builder, reader, depth + 1, form)
 			if len(problem) != 0 {
 				return problem
@@ -765,7 +776,8 @@ lex_write_value :: proc(
 		if form == .Json {
 			_, _ = strings.builder_write_string(builder, "{\"$flag_set\":[")
 		}
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			name, name_refusal := declaration_eval.output_read_string(reader)
 			if name_refusal != .None {
 				return lex_read_problem(arena, name_refusal)
@@ -776,10 +788,11 @@ lex_write_value :: proc(
 			if form == .Json {
 				write_text(builder, name, .Json)
 			} else {
-				_ = strings.builder_write_byte(builder, '.')
+				_    = strings.builder_write_byte(builder, '.')
 				_, _ = strings.builder_write_string(builder, name)
 			}
 		}
+
 		if form == .Json {
 			_, _ = strings.builder_write_string(builder, "]}")
 		}
@@ -820,13 +833,15 @@ is_lex_name :: proc "contextless" (text: string) -> bool {
 	if len(text) == 0 {
 		return false
 	}
-	for ch, index in transmute([]u8)text {
+
+	for ch, index in transmute([]u8) text {
 		letter := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
-		digit := ch >= '0' && ch <= '9'
+		digit  := ch >= '0' && ch <= '9'
 		if !letter && !(digit && index > 0) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -835,6 +850,7 @@ write_hash :: proc(builder: ^strings.Builder, hash: blake3.Hash) {
 	HEX :: "0123456789abcdef"
 	hex := HEX
 	_, _ = strings.builder_write_string(builder, "blake3:")
+
 	for b in hash {
 		_ = strings.builder_write_byte(builder, hex[b >> 4])
 		_ = strings.builder_write_byte(builder, hex[b & 0x0F])
@@ -843,11 +859,12 @@ write_hash :: proc(builder: ^strings.Builder, hash: blake3.Hash) {
 
 json_string_write :: proc(builder: ^strings.Builder, text: string) {
 	HEX :: "0123456789abcdef"
-	hex := HEX
-	_ = strings.builder_write_byte(builder, '"')
-	bytes := transmute([]u8)text
+	hex   := HEX
+	_      = strings.builder_write_byte(builder, '"')
+	bytes := transmute([]u8) text
 	index := 0
 	span_start := 0
+
 	for index < len(bytes) {
 		b := bytes[index]
 		if b >= 0x20 && b < 0x7F && b != '"' && b != '\\' && b != '<' && b != '>' && b != '&' {
@@ -862,8 +879,8 @@ json_string_write :: proc(builder: ^strings.Builder, text: string) {
 			_, _ = strings.builder_write_bytes(builder, bytes[span_start:index])
 		}
 		if b == 0xE2 && index + 2 < len(bytes) && bytes[index + 1] == 0x80 && (bytes[index + 2] == 0xA8 || bytes[index + 2] == 0xA9) {
-			_, _ = strings.builder_write_string(builder, "\\u2028" if bytes[index + 2] == 0xA8 else "\\u2029")
-			index += 3
+			_, _       = strings.builder_write_string(builder, "\\u2028" if bytes[index + 2] == 0xA8 else "\\u2029")
+			index     += 3
 			span_start = index
 			continue
 		}
@@ -886,12 +903,13 @@ json_string_write :: proc(builder: ^strings.Builder, text: string) {
 			_, _ = strings.builder_write_string(builder, "\\u0026")
 		case:
 			_, _ = strings.builder_write_string(builder, "\\u00")
-			_ = strings.builder_write_byte(builder, hex[b >> 4])
-			_ = strings.builder_write_byte(builder, hex[b & 0x0F])
+			_    = strings.builder_write_byte(builder, hex[b >> 4])
+			_    = strings.builder_write_byte(builder, hex[b & 0x0F])
 		}
-		index += 1
+		index     += 1
 		span_start = index
 	}
+
 	if index > span_start {
 		_, _ = strings.builder_write_bytes(builder, bytes[span_start:index])
 	}
@@ -904,10 +922,11 @@ write_text :: proc(builder: ^strings.Builder, text: string, form: Value_Form) {
 		json_string_write(builder, text)
 	case .Lex:
 		HEX :: "0123456789abcdef"
-		hex := HEX
-		_ = strings.builder_write_byte(builder, '"')
-		bytes := transmute([]u8)text
+		hex   := HEX
+		_      = strings.builder_write_byte(builder, '"')
+		bytes := transmute([]u8) text
 		span_start := 0
+
 		for ch, index in bytes {
 			if ch >= 0x20 && ch != '"' && ch != '\\' && ch != '$' {
 				continue
@@ -924,12 +943,13 @@ write_text :: proc(builder: ^strings.Builder, text: string, form: Value_Form) {
 				_, _ = strings.builder_write_string(builder, "\\$")
 			case:
 				_, _ = strings.builder_write_string(builder, "\\u{")
-				_ = strings.builder_write_byte(builder, hex[ch >> 4])
-				_ = strings.builder_write_byte(builder, hex[ch & 0x0F])
-				_ = strings.builder_write_byte(builder, '}')
+				_    = strings.builder_write_byte(builder, hex[ch >> 4])
+				_    = strings.builder_write_byte(builder, hex[ch & 0x0F])
+				_    = strings.builder_write_byte(builder, '}')
 			}
 			span_start = index + 1
 		}
+
 		if len(bytes) > span_start {
 			_, _ = strings.builder_write_bytes(builder, bytes[span_start:])
 		}
